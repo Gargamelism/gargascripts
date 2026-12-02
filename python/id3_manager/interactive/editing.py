@@ -4,6 +4,7 @@ import dataclasses
 from pathlib import Path
 from typing import List
 
+from .line_input import read_line
 from models import AudioFile, CollisionMap
 
 
@@ -23,7 +24,7 @@ def handle_edit_track(ui, audio_files: List[AudioFile]) -> None:
 
     while True:
         choice = (
-            input(f"\n{ui._c('bold', f'Select track [1-{len(editable_files)}/c]: ')} ")
+            read_line(f"\n{ui._c('bold', f'Select track [1-{len(editable_files)}/c]: ')} ")
             .strip()
             .lower()
         )
@@ -52,7 +53,7 @@ def edit_collision_files(ui, collisions: CollisionMap) -> None:
 
     while True:
         choice = (
-            input(f"\n{ui._c('bold', f'Select file [1-{len(files)}/c]: ')} ")
+            read_line(f"\n{ui._c('bold', f'Select file [1-{len(files)}/c]: ')} ")
             .strip()
             .lower()
         )
@@ -98,7 +99,7 @@ def handle_edit_album(ui, audio_files: List[AudioFile]) -> None:
             print(f"  [{key}] {display_name}: {value_str}")
         print("  [x] Done")
 
-        choice = input(f"\n{ui._c('bold', 'Select field to edit: ')} ").strip()
+        choice = read_line(f"\n{ui._c('bold', 'Select field to edit: ')} ").strip()
         if choice == "x":
             return
         if choice not in fields:
@@ -108,7 +109,7 @@ def handle_edit_album(ui, audio_files: List[AudioFile]) -> None:
         display_name, attr_name, is_int = fields[choice]
         current_value = getattr(ref, attr_name)
         default_str = f" [{current_value}]" if current_value is not None else ""
-        new_value = input(f"  {display_name}{default_str}: ").strip()
+        new_value = read_line(f"  {display_name}{default_str}: ").strip()
 
         if not new_value and current_value is not None:
             continue
@@ -148,7 +149,7 @@ def review_skipped_files(ui, skipped_files: List[AudioFile]) -> None:
         print("  [d] Done")
 
         choice = (
-            input(f"\n{ui._c('bold', f'Select file [1-{len(skipped_files)}/a/d]: ')} ")
+            read_line(f"\n{ui._c('bold', f'Select file [1-{len(skipped_files)}/a/d]: ')} ")
             .strip()
             .lower()
         )
@@ -227,7 +228,7 @@ def edit_track_fields(ui, audio_file: AudioFile) -> None:
             print(f"  [{key}] {display_name}: {value_str}")
         print("  [x] Done editing this track")
 
-        choice = input(f"\n{ui._c('bold', 'Select field to edit: ')} ").strip()
+        choice = read_line(f"\n{ui._c('bold', 'Select field to edit: ')} ").strip()
         if choice == "x":
             return
         if choice not in fields:
@@ -237,7 +238,7 @@ def edit_track_fields(ui, audio_file: AudioFile) -> None:
         display_name, attr_name, is_int = fields[choice]
         current_value = getattr(proposed, attr_name)
         default_str = f" [{current_value}]" if current_value is not None else ""
-        new_value = input(f"  {display_name}{default_str}: ").strip()
+        new_value = read_line(f"  {display_name}{default_str}: ").strip()
 
         if not new_value and current_value is not None:
             continue

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Optional, Tuple
 
+from .line_input import read_line
 from models import (
     ACRCloudResult,
     TrackMetadata,
@@ -24,7 +25,7 @@ def get_discogs_url_or_id(ui) -> Optional[Tuple[bool, int]]:
     print("    https://www.discogs.com/release/12345-Artist-Album")
     print()
 
-    value = input(f"  {ui._c('bold', 'URL:')} ").strip()
+    value = read_line(f"  {ui._c('bold', 'URL:')} ").strip()
     if not value:
         return None
 
@@ -91,14 +92,14 @@ def get_manual_metadata(
 
     def prompt_field(name: str, default: Optional[str] = None) -> Optional[str]:
         default_str = f" [{default}]" if default else ""
-        value = input(f"  {name}{default_str}: ").strip()
+        value = read_line(f"  {name}{default_str}: ").strip()
         if not value and default:
             return default
         return value if value else None
 
     def prompt_int(name: str, default: Optional[int] = None) -> Optional[int]:
         default_str = f" [{default}]" if default else ""
-        value = input(f"  {name}{default_str}: ").strip()
+        value = read_line(f"  {name}{default_str}: ").strip()
         if not value and default:
             return default
         try:
@@ -167,19 +168,19 @@ def prompt_missing_fields(
         print(f"\n{ui._c('cyan', 'Enter missing values:')}")
 
         if "title" in missing:
-            value = input("  Title: ").strip()
+            value = read_line("  Title: ").strip()
             if value:
                 metadata.title = value
         if "artist" in missing:
-            value = input("  Artist: ").strip()
+            value = read_line("  Artist: ").strip()
             if value:
                 metadata.artist = value
         if "album" in missing:
-            value = input("  Album: ").strip()
+            value = read_line("  Album: ").strip()
             if value:
                 metadata.album = value
         if "track_number" in missing:
-            value = input("  Track #: ").strip()
+            value = read_line("  Track #: ").strip()
             if value:
                 try:
                     metadata.track_number = int(value)
@@ -189,8 +190,8 @@ def prompt_missing_fields(
 
 def get_modified_search_query(ui, default_artist: str, default_track: str) -> tuple:
     print(f"\n{ui._c('cyan', 'Enter modified search query:')}")
-    artist = input(f"  Artist [{default_artist}]: ").strip()
-    track = input(f"  Track [{default_track}]: ").strip()
+    artist = read_line(f"  Artist [{default_artist}]: ").strip()
+    track = read_line(f"  Track [{default_track}]: ").strip()
     return (artist or default_artist, track or default_track)
 
 

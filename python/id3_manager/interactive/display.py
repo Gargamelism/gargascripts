@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from .line_input import read_line
 from models import (
     AudioFile,
     ACRCloudResult,
@@ -106,7 +107,7 @@ def show_discogs_candidates(
     print("  [q] Quit processing")
 
     while True:
-        choice = input(
+        choice = read_line(
             f"\n{ui._c('bold', f'Select release [1-{len(releases)}/u/m/s/q]: ')} "
         ).strip()
         if choice.lower() == "s":

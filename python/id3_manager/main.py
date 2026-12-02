@@ -20,6 +20,7 @@ from config import (
 )
 from id3_handler import ID3Handler  # noqa: F401 — tests patch main.ID3Handler
 from interactive import InteractivePrompts
+from interactive.line_input import enable_line_editing
 from onedrive_sync import OneDriveSync
 from processor import ID3Processor
 
@@ -185,6 +186,9 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = build_parser()
     args = parser.parse_args()
+
+    if sys.stdin.isatty():
+        enable_line_editing()
 
     # Validate path
     if not os.path.exists(args.path):

@@ -21,6 +21,7 @@ from models import (
 from . import display as _display
 from . import editing as _editing
 from . import search as _search
+from .line_input import read_line
 
 
 class InteractivePrompts:
@@ -50,7 +51,7 @@ class InteractivePrompts:
 
     def _prompt_choice(self, prompt: str, valid_choices: dict, default=None):
         while True:
-            choice = input(f"\n{self._c('bold', prompt)} ").strip().lower()
+            choice = read_line(f"\n{self._c('bold', prompt)} ").strip().lower()
             if choice == "" and default is not None:
                 return default
             if choice in valid_choices:
