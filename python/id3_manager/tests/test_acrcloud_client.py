@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from acrcloud_client import ACRCloudClient
+from acrcloud_client import GENERAL_ERROR_CODE, ACRCloudClient
 
 
 @pytest.fixture
@@ -69,23 +69,23 @@ class TestParseResponse:
         assert result is not None
         assert result.artists == ["Artist One", "Artist Two", "Artist Three"]
 
-    def test_returns_none_for_no_match(self, client):
-        """Should return None when status code indicates no match."""
+    def test_returns_status_code_for_no_match(self, client):
+        """Should return the status code when it indicates no match."""
         response = {"status": {"code": 1001, "msg": "No result"}, "metadata": {}}
         result = client._parse_response(response)
-        assert result is None
+        assert result == 1001
 
-    def test_returns_none_for_empty_music_list(self, client):
-        """Should return None when music list is empty."""
+    def test_returns_general_error_for_empty_music_list(self, client):
+        """Should return GENERAL_ERROR_CODE when music list is empty."""
         response = {"status": {"code": 0, "msg": "Success"}, "metadata": {"music": []}}
         result = client._parse_response(response)
-        assert result is None
+        assert result == GENERAL_ERROR_CODE
 
-    def test_returns_none_for_missing_metadata(self, client):
-        """Should return None when metadata is missing."""
+    def test_returns_general_error_for_missing_metadata(self, client):
+        """Should return GENERAL_ERROR_CODE when metadata is missing."""
         response = {"status": {"code": 0, "msg": "Success"}}
         result = client._parse_response(response)
-        assert result is None
+        assert result == GENERAL_ERROR_CODE
 
     def test_handles_missing_optional_fields(self, client):
         """Should handle missing optional fields gracefully."""
@@ -159,12 +159,12 @@ class TestParseResponse:
         assert result.confidence == 0.0
 
     def test_handles_error_status(self, client):
-        """Should return None for error status codes."""
+        """Should return the status code for error status codes."""
         error_codes = [2000, 2001, 3000, 3001, 3003, 3014, 3015]
         for code in error_codes:
             response = {"status": {"code": code, "msg": "Error"}, "metadata": {}}
             result = client._parse_response(response)
-            assert result is None, f"Expected None for error code {code}"
+            assert result == code, f"Expected {code} for error code {code}"
 
 
 class TestClientInitialization:
