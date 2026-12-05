@@ -15,7 +15,9 @@ from audio_handler import AudioHandler
 from models import ACRCloudResult
 
 logger = logging.getLogger(__name__)
-
+GENERAL_ERROR_CODE = 1
+LIMIT_EXCEEDED_CODE = 3003
+ONE_HOUR_IN_SECONDS = 3600
 
 class ACRCloudClient:
     """Client for ACRCloud audio fingerprinting service."""
@@ -42,8 +44,8 @@ class ACRCloudClient:
         self._audio_handler = audio_handler
 
     def recognize(
-        self, audio_path: str, duration_seconds: int = 15
-    ) -> Optional[ACRCloudResult]:
+        self, audio_path: str, duration_seconds: int = 15, attempt: int = 0
+    ) -> ACRCloudResult | int:
         """
         Recognize audio file using ACRCloud.
 
@@ -60,31 +62,42 @@ class ACRCloudClient:
             duration_sec = self._audio_handler.get_audio_duration(audio_path)
         except Exception as e:
             logger.error(f"Error loading audio file {audio_path}: {e}")
-            return None
+            return GENERAL_ERROR_CODE
 
-        # Calculate middle segment position
-        middle_start_sec = max(0, (duration_sec / 2) - (duration_seconds / 2))
-
-        # Ensure we have at least 5 seconds
-        if duration_sec < 5:
-            middle_start_sec = 0
-
+        positions_sec = [
+                    duration_sec / 2, # 50%
+                    0,  # Start
+                    duration_sec / 4,  # 25%
+                    duration_sec * 3 / 4,  # 75%
+                ]
+        
         # Extract segment
         audio_data, sr = self._audio_handler.extract_audio_segment(
-            audio_path, middle_start_sec, duration_seconds
+            audio_path, positions_sec[attempt], duration_seconds
         )
 
         # Create temporary file for API
         snippet_path = tempfile.NamedTemporaryFile(
             suffix=".wav", delete=False, delete_on_close=False
         ).name
+
         try:
             self._audio_handler.export_audio_segment(audio_data, sr, snippet_path)
-            result = self._call_api(snippet_path)
-            return self._parse_response(result)
+            hours_waited = 0
+            while True:
+                result = self._call_api(snippet_path)
+                parsed_result = self._parse_response(result)
+                error = parsed_result if isinstance(parsed_result, int) else None
+                if error is not None and error == LIMIT_EXCEEDED_CODE:
+                    logger.warning(f"ACRCloud API limit exceeded, waiting 1 hour before retrying... (waited {hours_waited} hours, started at {time.strftime('%Y-%m-%d %H:%M:%S')})")
+                    time.sleep(ONE_HOUR_IN_SECONDS)
+                    hours_waited += 1
+
+                return parsed_result
+                    
         except Exception as e:
             logger.error(f"ACRCloud recognition error: {e}")
-            return None
+            return GENERAL_ERROR_CODE
         finally:
             Path(snippet_path).unlink(missing_ok=True)
 
@@ -138,7 +151,7 @@ class ACRCloudClient:
             resp.raise_for_status()
             return resp.json()
 
-    def _parse_response(self, data: dict) -> Optional[ACRCloudResult]:
+    def _parse_response(self, data: dict) -> ACRCloudResult | int:
         """
         Parse ACRCloud response into structured result.
 
@@ -146,12 +159,13 @@ class ACRCloudClient:
             data: API response dictionary
 
         Returns:
-            ACRCloudResult if match found, None otherwise
+            ACRCloudResult if match found, int representing error code otherwise
         """
         status = data.get("status", {})
-        if status.get("code") != 0:
+        status_code = status.get("code")
+        if status_code != 0:
             print(f"ACRCloud API error: {status.get('msg')}")
-            return None
+            return status_code
 
         music = data.get("metadata", {}).get("music", [])
         if not music:
@@ -183,8 +197,8 @@ class ACRCloudClient:
         """
         for attempt in range(max_retries + 1):
             try:
-                result = self.recognize(audio_path)
-                if result:
+                result = self.recognize(audio_path, attempt=attempt)
+                if isinstance(result, ACRCloudResult):
                     return result
 
                 # If no match, try different segment positions
@@ -192,8 +206,8 @@ class ACRCloudClient:
                     logger.info(
                         f"No match, trying different segment (attempt {attempt + 2})..."
                     )
-                    result = self._recognize_alternate_segment(audio_path, attempt + 1)
-                    if result:
+                    result = self.recognize(audio_path, attempt=attempt)
+                    if isinstance(result, ACRCloudResult):
                         return result
 
             except requests.exceptions.Timeout:
@@ -214,53 +228,5 @@ class ACRCloudClient:
                     time.sleep(2)
                 else:
                     raise
-
-        return None
-
-    def _recognize_alternate_segment(
-        self, audio_path: str, attempt: int
-    ) -> Optional[ACRCloudResult]:
-        """
-        Try recognizing with a different segment of the audio.
-
-        Args:
-            audio_path: Path to audio file
-            attempt: Attempt number (affects segment position)
-
-        Returns:
-            ACRCloudResult if match found, None otherwise
-        """
-        try:
-            duration_sec = self._audio_handler.get_audio_duration(audio_path)
-        except Exception:
-            return None
-
-        duration_extract = 15  # seconds
-
-        # Try different positions based on attempt
-        positions_sec = [
-            0,  # Start
-            duration_sec / 4,  # 25%
-            duration_sec * 3 / 4,  # 75%
-        ]
-
-        if attempt < len(positions_sec):
-            start_sec = positions_sec[attempt]
-
-            audio_data, sr = self._audio_handler.extract_audio_segment(
-                audio_path, start_sec, duration_extract
-            )
-
-            snippet_path = tempfile.NamedTemporaryFile(
-                suffix=".wav", delete=False, delete_on_close=False
-            ).name
-            try:
-                self._audio_handler.export_audio_segment(audio_data, sr, snippet_path)
-                result = self._call_api(snippet_path)
-                return self._parse_response(result)
-            except Exception:
-                return None
-            finally:
-                Path(snippet_path).unlink(missing_ok=True)
 
         return None
