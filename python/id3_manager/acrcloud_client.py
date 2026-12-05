@@ -19,6 +19,7 @@ GENERAL_ERROR_CODE = 1
 LIMIT_EXCEEDED_CODE = 3003
 ONE_HOUR_IN_SECONDS = 3600
 
+
 class ACRCloudClient:
     """Client for ACRCloud audio fingerprinting service."""
 
@@ -47,16 +48,23 @@ class ACRCloudClient:
         self, audio_path: str, duration_seconds: int = 15, attempt: int = 0
     ) -> ACRCloudResult | int:
         """
-        Recognize audio file using ACRCloud.
+        Recognize one segment of an audio file using ACRCloud.
 
-        Extracts a segment from the middle of the audio for better accuracy.
+        The segment start depends on `attempt`: 50%, 0%, 25%, then 75% of the track.
+        If the API reports its limit is exceeded, waits an hour and retries indefinitely.
 
         Args:
             audio_path: Path to audio file
             duration_seconds: Duration of segment to analyze
+            attempt: Index of the segment position to use (0-3)
 
         Returns:
-            ACRCloudResult if match found, None otherwise
+            ACRCloudResult if match found; otherwise an int: the ACRCloud status code,
+            or GENERAL_ERROR_CODE for no match or a local failure
+
+        Raises:
+            ValueError: If attempt is out of range
+            requests.exceptions.RequestException: On HTTP/network errors
         """
         try:
             duration_sec = self._audio_handler.get_audio_duration(audio_path)
@@ -65,12 +73,15 @@ class ACRCloudClient:
             return GENERAL_ERROR_CODE
 
         positions_sec = [
-                    duration_sec / 2, # 50%
-                    0,  # Start
-                    duration_sec / 4,  # 25%
-                    duration_sec * 3 / 4,  # 75%
-                ]
-        
+            duration_sec / 2,  # 50%
+            0,  # Start
+            duration_sec / 4,  # 25%
+            duration_sec * 3 / 4,  # 75%
+        ]
+
+        if attempt >= len(positions_sec):
+            raise ValueError("attempt index exceeds available segment positions")
+
         # Extract segment
         audio_data, sr = self._audio_handler.extract_audio_segment(
             audio_path, positions_sec[attempt], duration_seconds
@@ -84,17 +95,23 @@ class ACRCloudClient:
         try:
             self._audio_handler.export_audio_segment(audio_data, sr, snippet_path)
             hours_waited = 0
+            start_time = time.time()
             while True:
                 result = self._call_api(snippet_path)
                 parsed_result = self._parse_response(result)
                 error = parsed_result if isinstance(parsed_result, int) else None
-                if error is not None and error == LIMIT_EXCEEDED_CODE:
-                    logger.warning(f"ACRCloud API limit exceeded, waiting 1 hour before retrying... (waited {hours_waited} hours, started at {time.strftime('%Y-%m-%d %H:%M:%S')})")
+                if error == LIMIT_EXCEEDED_CODE:
+                    logger.warning(
+                        f"ACRCloud API limit exceeded, waiting 1 hour before retrying... (waited {hours_waited} hours, started at {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(start_time))})"
+                    )
                     time.sleep(ONE_HOUR_IN_SECONDS)
                     hours_waited += 1
+                    continue
 
                 return parsed_result
-                    
+
+        except requests.exceptions.RequestException:
+            raise
         except Exception as e:
             logger.error(f"ACRCloud recognition error: {e}")
             return GENERAL_ERROR_CODE
@@ -159,7 +176,8 @@ class ACRCloudClient:
             data: API response dictionary
 
         Returns:
-            ACRCloudResult if match found, int representing error code otherwise
+            ACRCloudResult if match found; otherwise the non-zero status code,
+            or GENERAL_ERROR_CODE if the status is OK but there is no match
         """
         status = data.get("status", {})
         status_code = status.get("code")
@@ -169,7 +187,7 @@ class ACRCloudClient:
 
         music = data.get("metadata", {}).get("music", [])
         if not music:
-            return None
+            return GENERAL_ERROR_CODE
 
         best_match = music[0]
 
@@ -183,47 +201,45 @@ class ACRCloudClient:
         )
 
     def recognize_with_retry(
-        self, audio_path: str, max_retries: int = 2
+        self, audio_path: str, max_attempts: int = 4
     ) -> Optional[ACRCloudResult]:
         """
-        Recognize audio with retry logic for transient failures.
+        Recognize audio, trying a different segment on each attempt.
+
+        Each attempt uses the next segment position (see `recognize`). Request errors
+        are retried on the next attempt after a short sleep.
 
         Args:
             audio_path: Path to audio file
-            max_retries: Maximum number of retries
+            max_attempts: Maximum number of attempts (at most 4, one per segment position)
 
         Returns:
             ACRCloudResult if match found, None otherwise
+
+        Raises:
+            requests.exceptions.RequestException: If the final attempt fails with a
+                non-timeout request error
         """
-        for attempt in range(max_retries + 1):
+        for attempt in range(max_attempts):
             try:
                 result = self.recognize(audio_path, attempt=attempt)
                 if isinstance(result, ACRCloudResult):
                     return result
-
-                # If no match, try different segment positions
-                if attempt < max_retries:
-                    logger.info(
-                        f"No match, trying different segment (attempt {attempt + 2})..."
-                    )
-                    result = self.recognize(audio_path, attempt=attempt)
-                    if isinstance(result, ACRCloudResult):
-                        return result
+                logger.info(
+                    f"No match, trying different segment (attempt {attempt + 1}/{max_attempts})..."
+                )
 
             except requests.exceptions.Timeout:
-                if attempt < max_retries:
+                if attempt < max_attempts - 1:
                     logger.warning(
-                        f"Request timeout, retrying ({attempt + 2}/{max_retries + 1})..."
+                        f"Request timeout, retrying ({attempt + 2}/{max_attempts})..."
                     )
                     time.sleep(2)
                 else:
                     logger.error("ACRCloud request timed out after retries")
 
             except requests.exceptions.RequestException as e:
-                if "429" in str(e) or "rate" in str(e).lower():
-                    logger.warning("Rate limit hit, waiting 60 seconds...")
-                    time.sleep(60)
-                elif attempt < max_retries:
+                if attempt < max_attempts - 1:
                     logger.warning(f"Request error, retrying: {e}")
                     time.sleep(2)
                 else:

@@ -10,7 +10,8 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from acrcloud_client import ACRCloudClient
+from acrcloud_client import GENERAL_ERROR_CODE, ACRCloudClient
+from models import ACRCloudResult
 
 
 @pytest.fixture
@@ -55,30 +56,49 @@ class TestRecognize:
         assert created_paths
         assert not created_paths[0].exists()
 
-    def test_returns_none_on_audio_load_error(self, client, tmp_path, capsys):
+    def test_returns_general_error_on_audio_load_error(self, client, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
         client._audio_handler.get_audio_duration.side_effect = Exception("bad file")
         result = client.recognize(str(f))
-        assert result is None
+        assert result == GENERAL_ERROR_CODE
 
-    def test_returns_none_on_api_exception(self, client, tmp_path):
+    def test_returns_general_error_on_api_exception(self, client, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
         with patch.object(client, "_call_api", side_effect=Exception("network error")):
             result = client.recognize(str(f))
-        assert result is None
+        assert result == GENERAL_ERROR_CODE
 
-    def test_uses_start_from_beginning_for_short_audio(self, client, tmp_path):
-        f = tmp_path / "short.mp3"
+    def test_reraises_request_exception(self, client, tmp_path):
+        f = tmp_path / "song.mp3"
         f.touch()
-        client._audio_handler.get_audio_duration.return_value = 3.0  # < 5s
+        with patch.object(
+            client, "_call_api", side_effect=requests.exceptions.Timeout()
+        ):
+            with pytest.raises(requests.exceptions.Timeout):
+                client.recognize(str(f))
+
+    @pytest.mark.parametrize(
+        "attempt, expected_start", [(0, 60.0), (1, 0), (2, 30.0), (3, 90.0)]
+    )
+    def test_uses_segment_position_for_attempt(
+        self, client, tmp_path, attempt, expected_start
+    ):
+        f = tmp_path / "song.mp3"
+        f.touch()
         with patch.object(
             client, "_call_api", return_value={"status": {"code": 1001}, "metadata": {}}
         ):
-            client.recognize(str(f))
+            client.recognize(str(f), attempt=attempt)
         start_arg = client._audio_handler.extract_audio_segment.call_args[0][1]
-        assert start_arg == 0
+        assert start_arg == expected_start
+
+    def test_raises_for_attempt_beyond_positions(self, client, tmp_path):
+        f = tmp_path / "song.mp3"
+        f.touch()
+        with pytest.raises(ValueError):
+            client.recognize(str(f), attempt=99)
 
 
 class TestCallApi:
@@ -118,71 +138,64 @@ class TestRecognizeWithRetry:
     def test_returns_result_on_first_attempt(self, client, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
-        mock_result = MagicMock()
+        mock_result = MagicMock(spec=ACRCloudResult)
         with patch.object(client, "recognize", return_value=mock_result):
             result = client.recognize_with_retry(str(f))
         assert result is mock_result
 
-    def test_tries_alternate_on_no_match(self, client, tmp_path):
+    def test_tries_next_segment_on_no_match(self, client, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
-        alt_result = MagicMock()
-        with (
-            patch.object(client, "recognize", return_value=None),
-            patch.object(
-                client, "_recognize_alternate_segment", return_value=alt_result
-            ),
-        ):
-            result = client.recognize_with_retry(str(f), max_retries=1)
+        alt_result = MagicMock(spec=ACRCloudResult)
+        with patch.object(
+            client, "recognize", side_effect=[GENERAL_ERROR_CODE, alt_result]
+        ) as mock_recognize:
+            result = client.recognize_with_retry(str(f), max_attempts=2)
         assert result is alt_result
+        assert [c.kwargs["attempt"] for c in mock_recognize.call_args_list] == [0, 1]
 
     def test_retries_on_timeout(self, client, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
-        good_result = MagicMock()
-        call_count = [0]
-
-        def flaky_recognize(path):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                raise requests.exceptions.Timeout()
-            return good_result
-
+        good_result = MagicMock(spec=ACRCloudResult)
         with (
-            patch.object(client, "recognize", side_effect=flaky_recognize),
+            patch.object(
+                client,
+                "recognize",
+                side_effect=[requests.exceptions.Timeout(), good_result],
+            ),
             patch("acrcloud_client.time.sleep"),
         ):
-            result = client.recognize_with_retry(str(f), max_retries=2)
+            result = client.recognize_with_retry(str(f), max_attempts=2)
         assert result is good_result
 
-    def test_sleeps_60s_on_rate_limit(self, client, tmp_path):
+    def test_sleeps_2s_on_request_error(self, client, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
-        good_result = MagicMock()
-        call_count = [0]
-
-        def rate_limited(path):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                raise requests.exceptions.RequestException("429 Too Many Requests")
-            return good_result
-
+        good_result = MagicMock(spec=ACRCloudResult)
         with (
-            patch.object(client, "recognize", side_effect=rate_limited),
+            patch.object(
+                client,
+                "recognize",
+                side_effect=[
+                    requests.exceptions.RequestException("connection reset"),
+                    good_result,
+                ],
+            ),
             patch("acrcloud_client.time.sleep") as mock_sleep,
         ):
-            client.recognize_with_retry(str(f), max_retries=2)
-        mock_sleep.assert_called_with(60)
+            client.recognize_with_retry(str(f), max_attempts=2)
+        mock_sleep.assert_called_with(2)
 
-    def test_returns_none_after_all_retries_exhausted(self, client, tmp_path):
+    def test_returns_none_after_all_attempts_exhausted(self, client, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
-        with (
-            patch.object(client, "recognize", return_value=None),
-            patch.object(client, "_recognize_alternate_segment", return_value=None),
-        ):
-            result = client.recognize_with_retry(str(f), max_retries=1)
+        with patch.object(
+            client, "recognize", return_value=GENERAL_ERROR_CODE
+        ) as mock_recognize:
+            result = client.recognize_with_retry(str(f), max_attempts=4)
         assert result is None
+        assert mock_recognize.call_count == 4
 
     def test_raises_on_final_request_exception(self, client, tmp_path):
         f = tmp_path / "song.mp3"
@@ -196,51 +209,4 @@ class TestRecognizeWithRetry:
             patch("acrcloud_client.time.sleep"),
         ):
             with pytest.raises(requests.exceptions.RequestException):
-                client.recognize_with_retry(str(f), max_retries=0)
-
-
-class TestRecognizeAlternateSegment:
-    def test_returns_result_for_valid_attempt(self, client, tmp_path):
-        f = tmp_path / "song.mp3"
-        f.touch()
-        with patch.object(
-            client,
-            "_call_api",
-            return_value={
-                "status": {"code": 0},
-                "metadata": {"music": [{"title": "T", "artists": [], "score": 90}]},
-            },
-        ):
-            result = client._recognize_alternate_segment(str(f), attempt=0)
-        assert result is not None
-
-    def test_returns_none_beyond_positions(self, client, tmp_path):
-        f = tmp_path / "song.mp3"
-        f.touch()
-        result = client._recognize_alternate_segment(str(f), attempt=99)
-        assert result is None
-
-    def test_returns_none_on_audio_load_error(self, client, tmp_path):
-        f = tmp_path / "song.mp3"
-        f.touch()
-        client._audio_handler.get_audio_duration.side_effect = Exception("bad")
-        result = client._recognize_alternate_segment(str(f), attempt=0)
-        assert result is None
-
-    def test_cleans_up_alt_snippet(self, client, tmp_path):
-        f = tmp_path / "song.mp3"
-        f.touch()
-        created_paths = []
-
-        def fake_export(audio_data, sr, path):
-            Path(path).touch()
-            created_paths.append(Path(path))
-
-        client._audio_handler.export_audio_segment.side_effect = fake_export
-        with patch.object(
-            client, "_call_api", return_value={"status": {"code": 1001}, "metadata": {}}
-        ):
-            client._recognize_alternate_segment(str(f), attempt=0)
-
-        assert created_paths
-        assert not created_paths[0].exists()
+                client.recognize_with_retry(str(f), max_attempts=1)
