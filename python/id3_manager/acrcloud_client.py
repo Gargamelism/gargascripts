@@ -214,11 +214,8 @@ class ACRCloudClient:
             max_attempts: Maximum number of attempts (at most 4, one per segment position)
 
         Returns:
-            ACRCloudResult if match found, None otherwise
-
-        Raises:
-            requests.exceptions.RequestException: If the final attempt fails with a
-                non-timeout request error
+            ACRCloudResult if match found, None otherwise (including when the
+            final attempt fails with a request error)
         """
         for attempt in range(max_attempts):
             try:
@@ -243,6 +240,6 @@ class ACRCloudClient:
                     logger.warning(f"Request error, retrying: {e}")
                     time.sleep(2)
                 else:
-                    raise
+                    logger.error(f"ACRCloud request failed after retries: {e}")
 
         return None

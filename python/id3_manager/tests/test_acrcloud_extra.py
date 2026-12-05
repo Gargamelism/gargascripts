@@ -197,7 +197,7 @@ class TestRecognizeWithRetry:
         assert result is None
         assert mock_recognize.call_count == 4
 
-    def test_raises_on_final_request_exception(self, client, tmp_path):
+    def test_returns_none_on_final_request_exception(self, client, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
         with (
@@ -208,5 +208,4 @@ class TestRecognizeWithRetry:
             ),
             patch("acrcloud_client.time.sleep"),
         ):
-            with pytest.raises(requests.exceptions.RequestException):
-                client.recognize_with_retry(str(f), max_attempts=1)
+            assert client.recognize_with_retry(str(f), max_attempts=1) is None
