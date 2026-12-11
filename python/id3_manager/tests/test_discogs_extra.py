@@ -287,7 +287,7 @@ class TestParseRelease:
 
 class TestParsePosition:
     def test_simple_number(self):
-        assert parse_position("3") == (3, 1)
+        assert parse_position("3") == (3, None)
 
     def test_disc_track_format(self):
         assert parse_position("2-5") == (5, 2)

@@ -96,6 +96,13 @@ def show_discogs_candidates(
         print(f"  [{i}] {release.title} ({release.year})")
         print(f"      Artists: {artists}")
         print(f"      Tracks: {len(release.tracklist)}, Discs: {release.total_discs}")
+        if release.unparsed_positions:
+            unparsed = release.unparsed_positions
+            shown = ", ".join(p or '""' for p in unparsed[:5])
+            more = "…" if len(unparsed) > 5 else ""
+            print(
+                f"      {ui._c('yellow', f'⚠ Unparsed positions ({len(unparsed)}): {shown}{more}')}"
+            )
         if release.genres:
             print(f"      Genres: {', '.join(release.genres[:3])}")
         print(f"      {ui._c('dim', discogs_url)}")

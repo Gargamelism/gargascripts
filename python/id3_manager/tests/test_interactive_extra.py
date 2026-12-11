@@ -157,6 +157,18 @@ class TestShowDiscogsCandidates:
             result = p.show_discogs_candidates(self._releases())
         assert result == 0
 
+    def test_shows_unparsed_positions(self, p, capsys):
+        releases = self._releases(1)
+        releases[0].unparsed_positions = ["3a", "3b", "DVD1", "x", "y", "z"]
+        with patch("builtins.input", return_value="s"):
+            p.show_discogs_candidates(releases)
+        assert "Unparsed positions (6): 3a, 3b, DVD1, x, y…" in capsys.readouterr().out
+
+    def test_no_unparsed_line_when_all_parsed(self, p, capsys):
+        with patch("builtins.input", return_value="s"):
+            p.show_discogs_candidates(self._releases(1))
+        assert "Unparsed positions" not in capsys.readouterr().out
+
     def test_release_without_genres(self, p, capsys):
         releases = [
             DiscogsRelease(

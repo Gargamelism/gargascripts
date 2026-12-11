@@ -1,13 +1,19 @@
 """Stateless parsing helpers for Discogs API responses."""
 
+import logging
 import re
 
 from models import DiscogsRelease, DiscogsTrack
+
+logger = logging.getLogger(__name__)
 
 # Position format patterns
 _RE_VINYL = re.compile(r"^([A-Za-z])(\d+)$")
 _RE_DISC_TRACK = re.compile(r"^(\d+)-(\d+)(?:\.\d+)?$")
 _RE_CD_TRACK = re.compile(r"^CD(\d+)-(\d+)$", re.IGNORECASE)
+_RE_ROMAN_NUMERAL = re.compile(
+    r"^(?=[IVXL])(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$", re.IGNORECASE
+)
 _RE_SIMPLE_TRACK = re.compile(r"^(\d+)$")
 
 # Artist name cleanup
@@ -23,6 +29,24 @@ def parse_vinyl_position(position: str) -> tuple:
     if match:
         return match.group(1).upper(), int(match.group(2))
     return None, None
+
+
+def is_roman_numeral_position(position: str) -> bool:
+    return bool(_RE_ROMAN_NUMERAL.match(position))
+
+
+def parse_roman_numeral_position(roman: str) -> int:
+    roman_values = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
+    total = 0
+    prev_value = 0
+    for char in reversed(roman.upper()):
+        value = roman_values.get(char, 0)
+        if value < prev_value:
+            total -= value
+        else:
+            total += value
+        prev_value = value
+    return total
 
 
 def parse_position(position: str) -> tuple:
@@ -47,7 +71,10 @@ def parse_position(position: str) -> tuple:
 
     simple_match = _RE_SIMPLE_TRACK.match(position)
     if simple_match:
-        return int(simple_match.group(1)), 1
+        return int(simple_match.group(1)), None
+
+    if _RE_ROMAN_NUMERAL.match(position):
+        return parse_roman_numeral_position(position), None
 
     return None, None
 
@@ -175,6 +202,15 @@ def parse_release(data: dict, is_master: bool = False) -> DiscogsRelease:
     for i, track in enumerate(tracklist, 1):
         track.sequential_number = i
 
+    unparsed = [t.position for t in tracklist if t.track_number is None]
+    if unparsed:
+        logger.debug(
+            "Discogs %s %s: unparsed positions %s",
+            "master" if is_master else "release",
+            data.get("id"),
+            unparsed,
+        )
+
     disc_numbers = {t.disc_number for t in tracklist if t.disc_number}
     total_discs = max(disc_numbers) if disc_numbers else 1
 
@@ -195,4 +231,5 @@ def parse_release(data: dict, is_master: bool = False) -> DiscogsRelease:
         label=label,
         is_master=is_master,
         has_vinyl_discs=has_vinyl_positions and total_discs > 1,
+        unparsed_positions=unparsed,
     )

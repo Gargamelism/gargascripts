@@ -30,15 +30,27 @@ def _track_position(proc, af: AudioFile, release, track) -> tuple:
     )
 
 
+def _warn_unparsed_position(proc, track, release) -> None:
+    """Tell the user why Discogs gave no track number before prompting for one."""
+    if track is None or track.track_number is not None:
+        return
+    proc.prompts.print(
+        f'  Discogs position "{track.position}" not understood — '
+        f"tracklist order: #{track.sequential_number} of {len(release.tracklist)}"
+    )
+
+
 def match_track_from_cached_release(proc, af: AudioFile, release, acr_result) -> bool:
     track = proc.discogs_client.match_track_to_release(release, acr_result.title)
 
-    if (not track or not track.track_number) and af.current_tags.title:
-        track = proc.discogs_client.match_track_to_release(
+    if (not track or track.track_number is None) and af.current_tags.title:
+        fallback = proc.discogs_client.match_track_to_release(
             release, af.current_tags.title
         )
+        if fallback and (fallback.track_number is not None or not track):
+            track = fallback
 
-    if track and track.track_number:
+    if track:
         af.discogs_release = release
         af.discogs_track = track
         track_number, disc_number, total_discs = _track_position(
@@ -58,6 +70,8 @@ def match_track_from_cached_release(proc, af: AudioFile, release, acr_result) ->
             genre=release.genres[0] if release.genres else None,
         )
 
+        if proposed.track_number is None:
+            _warn_unparsed_position(proc, track, release)
         proposed = proc.prompts.prompt_missing_fields(proposed, Path(af.file_path).name)
 
         if proposed:
@@ -147,8 +161,9 @@ def search_and_match_discogs(proc, af: AudioFile, acr_result):
     matchable_releases = []
     for release in releases:
         track = proc.discogs_client.match_track_to_release(release, acr_result.title)
-        if track and track.track_number:
+        if track:
             matchable_releases.append((release, track))
+    matchable_releases.sort(key=lambda rt: rt[1].track_number is None)
 
     while not matchable_releases:
         action = proc.prompts.handle_no_discogs_match(acr_result)
@@ -197,8 +212,9 @@ def search_and_match_discogs(proc, af: AudioFile, acr_result):
                     track = proc.discogs_client.match_track_to_release(
                         release, acr_result.title
                     )
-                    if track and track.track_number:
+                    if track:
                         matchable_releases.append((release, track))
+                matchable_releases.sort(key=lambda rt: rt[1].track_number is None)
                 if not matchable_releases:
                     proc.prompts.print("  No matching releases found.")
             case NoDiscogsMatchAction.MANUAL:
@@ -278,6 +294,8 @@ def search_and_match_discogs(proc, af: AudioFile, acr_result):
     )
 
     filename = Path(af.file_path).name
+    if proposed.track_number is None:
+        _warn_unparsed_position(proc, track, release)
     proposed = proc.prompts.prompt_missing_fields(proposed, filename)
 
     if proposed is None:

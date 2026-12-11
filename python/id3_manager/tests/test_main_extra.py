@@ -1696,6 +1696,103 @@ class TestMatchTrackFromCachedReleaseFallbackTitle:
         )
 
 
+def _printed(prompts):
+    return " ".join(str(c.args[0]) for c in prompts.print.call_args_list if c.args)
+
+
+class TestUnnumberedDiscogsTrack:
+    def test_cached_release_unnumbered_track_prompts_with_hint(
+        self, config, args, prompts
+    ):
+        p = _proc(config, args, prompts)
+        release = _match_release(track_number=None)
+        release.tracklist[0].position = "3a"
+        release.tracklist[0].sequential_number = 1
+        p.discogs_client = Mock()
+        p.discogs_client.match_track_to_release = Mock(
+            return_value=release.tracklist[0]
+        )
+
+        af = _af(title="Song", track=None)
+        result = p._match_track_from_cached_release(af, release, Mock(title="Song"))
+
+        assert result is True
+        prompts.prompt_missing_fields.assert_called_once()
+        prompts.handle_track_not_in_release.assert_not_called()
+        assert 'Discogs position "3a" not understood' in _printed(prompts)
+        assert "#1 of 1" in _printed(prompts)
+
+    def test_no_hint_when_track_numbered(self, config, args, prompts):
+        p = _proc(config, args, prompts)
+        release = _match_release(track_number=1)
+        p.discogs_client = Mock()
+        p.discogs_client.match_track_to_release = Mock(
+            return_value=release.tracklist[0]
+        )
+
+        p._match_track_from_cached_release(_af(), release, Mock(title="Song"))
+
+        assert "not understood" not in _printed(prompts)
+
+    def test_fallback_none_keeps_first_unnumbered_match(self, config, args, prompts):
+        p = _proc(config, args, prompts)
+        release = _match_release(track_title="First", track_number=None)
+        p.discogs_client = Mock()
+        p.discogs_client.match_track_to_release = Mock(
+            side_effect=[release.tracklist[0], None]
+        )
+
+        af = _af(title="Other", track=None)
+        assert p._match_track_from_cached_release(af, release, Mock(title="X"))
+        assert af.proposed_tags.title == "First"
+
+    def test_fallback_numbered_replaces_unnumbered(self, config, args, prompts):
+        p = _proc(config, args, prompts)
+        release = _match_release(track_title="First", track_number=None)
+        numbered = DiscogsTrack(
+            position="2", title="Second", track_number=2, disc_number=1
+        )
+        p.discogs_client = Mock()
+        p.discogs_client.match_track_to_release = Mock(
+            side_effect=[release.tracklist[0], numbered]
+        )
+
+        af = _af(title="Other", track=None)
+        assert p._match_track_from_cached_release(af, release, Mock(title="X"))
+        assert af.proposed_tags.title == "Second"
+        assert af.proposed_tags.track_number == 2
+
+    def test_search_keeps_release_with_unnumbered_track(self, config, args, prompts):
+        p = _proc(config, args, prompts)
+        release = _match_release(track_number=None)
+        p.discogs_client = Mock()
+        p.discogs_client.find_best_release = Mock(return_value=[release])
+        p.discogs_client.match_track_to_release = Mock(
+            return_value=release.tracklist[0]
+        )
+        prompts.show_discogs_candidates.return_value = DiscogsCandidateAction.SKIP
+
+        p._search_and_match_discogs(_af(), Mock(title="Song", artists=["Artist"]))
+
+        prompts.show_discogs_candidates.assert_called_once_with([release])
+        prompts.handle_no_discogs_match.assert_not_called()
+
+    def test_search_orders_numbered_releases_first(self, config, args, prompts):
+        p = _proc(config, args, prompts)
+        unnumbered = _match_release(title="U", track_number=None)
+        numbered = _match_release(title="N", track_number=1)
+        p.discogs_client = Mock()
+        p.discogs_client.find_best_release = Mock(return_value=[unnumbered, numbered])
+        p.discogs_client.match_track_to_release = Mock(
+            side_effect=[unnumbered.tracklist[0], numbered.tracklist[0]]
+        )
+        prompts.show_discogs_candidates.return_value = DiscogsCandidateAction.SKIP
+
+        p._search_and_match_discogs(_af(), Mock(title="Song", artists=["Artist"]))
+
+        prompts.show_discogs_candidates.assert_called_once_with([numbered, unnumbered])
+
+
 class TestSearchAndMatchDiscogsNoReleasesBranch:
     def test_acr_only_proposed_none_skips(self, config, args, prompts):
         p = _proc(config, args, prompts)

@@ -193,6 +193,7 @@ class DiscogsRelease:
     label: Optional[str] = None
     is_master: bool = False
     has_vinyl_discs: bool = False
+    unparsed_positions: List[str] = field(default_factory=list)
 
     @property
     def discogs_url(self) -> str:

@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from discogs_client import DiscogsClient
-from discogs_client.parsing import parse_position, is_vinyl_position, parse_release
+from discogs_client.parsing import is_roman_numeral_position, parse_position, is_vinyl_position, parse_release, parse_roman_numeral_position
 from models import DiscogsRelease, DiscogsTrack
 
 
@@ -27,21 +27,15 @@ def release_with_tracks():
         artists=["Test Artist"],
         year=2020,
         tracklist=[
-            DiscogsTrack(
-                position="1", title="First Song", track_number=1, disc_number=1
-            ),
-            DiscogsTrack(
-                position="2", title="Second Song", track_number=2, disc_number=1
-            ),
+            DiscogsTrack(position="1", title="First Song", track_number=1, disc_number=1),
+            DiscogsTrack(position="2", title="Second Song", track_number=2, disc_number=1),
             DiscogsTrack(
                 position="3",
                 title="Third Song (Extended Mix)",
                 track_number=3,
                 disc_number=1,
             ),
-            DiscogsTrack(
-                position="4", title="Another Track", track_number=4, disc_number=1
-            ),
+            DiscogsTrack(position="4", title="Another Track", track_number=4, disc_number=1),
         ],
         total_discs=1,
     )
@@ -50,15 +44,19 @@ def release_with_tracks():
 class TestParsePosition:
     """Tests for parse_position."""
 
+    def test_roman_numeral(self):
+        assert parse_position("IV") == (4, None)
+        assert parse_position("iv") == (4, None)
+
     def test_simple_number(self):
         track, disc = parse_position("1")
         assert track == 1
-        assert disc == 1
+        assert disc is None
 
     def test_simple_number_multi_digit(self):
         track, disc = parse_position("12")
         assert track == 12
-        assert disc == 1
+        assert disc is None
 
     def test_vinyl_side_a(self):
         track, disc = parse_position("A1")
@@ -175,11 +173,7 @@ class TestMatchTrackToRelease:
             title="A",
             artists=["A"],
             year=2020,
-            tracklist=[
-                DiscogsTrack(
-                    position="1", title="You And Me", track_number=1, disc_number=1
-                )
-            ],
+            tracklist=[DiscogsTrack(position="1", title="You And Me", track_number=1, disc_number=1)],
             total_discs=1,
         )
         track = client.match_track_to_release(release, "Me And You")
@@ -405,3 +399,65 @@ class TestIsVinylPosition:
         assert is_vinyl_position("1-1") is False
         assert is_vinyl_position("CD1-1") is False
         assert is_vinyl_position("") is False
+
+
+class TestIsRomanNumeralPosition:
+    """Tests for is_roman_numeral_position."""
+
+    def test_roman_numeral_positions(self):
+        assert is_roman_numeral_position("IV") is True
+        assert is_roman_numeral_position("IX") is True
+
+    def test_non_roman_numeral_positions(self):
+        assert is_roman_numeral_position("1") is False
+        assert is_roman_numeral_position("12") is False
+        assert is_roman_numeral_position("A1") is False
+        assert is_roman_numeral_position("3a") is False
+        assert is_roman_numeral_position("") is False
+
+    def test_lowercase_roman_numeral(self):
+        assert is_roman_numeral_position("iv") is True
+
+class TestParseRomanNumeralPosition:
+    """Tests for parse_roman_numeral_position."""
+
+    def test_parse_roman_numeral_position(self):
+        assert parse_roman_numeral_position("IV") == 4
+        assert parse_roman_numeral_position("IX") == 9
+        assert parse_roman_numeral_position("iv") == 4
+        assert parse_roman_numeral_position("XL") == 40
+        assert parse_roman_numeral_position("XCIX") == 99
+
+
+class TestParseReleaseUnparsedPositions:
+    """parse_release keeps raw positions and records ones it can't number."""
+
+    @staticmethod
+    def _data(*positions):
+        return {
+            "id": 1,
+            "title": "Album",
+            "tracklist": [
+                {"type_": "track", "position": p, "title": f"T{i}"}
+                for i, p in enumerate(positions)
+            ],
+        }
+
+    def test_roman_positions_numbered_and_kept_raw(self):
+        release = parse_release(self._data("I", "II", "III"))
+        assert [t.track_number for t in release.tracklist] == [1, 2, 3]
+        assert [t.disc_number for t in release.tracklist] == [None, None, None]
+        assert release.total_discs == 1
+        assert release.tracklist[1].position == "II"
+        assert release.unparsed_positions == []
+
+    def test_empty_position_unparsed(self):
+        release = parse_release(self._data(""))
+        track = release.tracklist[0]
+        assert track.track_number is None
+        assert track.disc_number is None
+        assert release.unparsed_positions == [""]
+
+    def test_unknown_format_listed(self):
+        release = parse_release(self._data("1", "2", "3a"))
+        assert release.unparsed_positions == ["3a"]
