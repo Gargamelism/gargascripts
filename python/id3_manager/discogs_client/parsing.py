@@ -10,7 +10,8 @@ logger = logging.getLogger(__name__)
 # Position format patterns
 _RE_VINYL = re.compile(r"^([A-Za-z])(\d+)$")
 _RE_DISC_TRACK = re.compile(r"^(\d+)-(\d+)(?:\.\d+)?$")
-_RE_CD_TRACK = re.compile(r"^CD(\d+)-(\d+)$", re.IGNORECASE)
+_RE_CD_TRACK = re.compile(r"^CD(\d*)-(\d+)$", re.IGNORECASE)
+_RE_DVD = re.compile(r"^DVD\d*-", re.IGNORECASE)
 _RE_ROMAN_NUMERAL = re.compile(
     r"^(?=[IVXL])(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$", re.IGNORECASE
 )
@@ -60,7 +61,8 @@ def parse_position(position: str) -> tuple:
 
     cd_match = _RE_CD_TRACK.match(position)
     if cd_match:
-        return int(cd_match.group(2)), int(cd_match.group(1))
+        disc = cd_match.group(1)
+        return int(cd_match.group(2)), int(disc) if disc else None
 
     vinyl_match = _RE_VINYL.match(position)
     if vinyl_match:
@@ -120,6 +122,8 @@ def parse_release(data: dict, is_master: bool = False) -> DiscogsRelease:
         if track_data.get("type_", "track") != "track":
             continue
         position = track_data.get("position", "")
+        if _RE_DVD.match(position):
+            continue
         if is_vinyl_position(position):
             has_vinyl_positions = True
         raw_tracks.append(

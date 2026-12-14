@@ -90,6 +90,10 @@ class TestParsePosition:
         assert track == 1
         assert disc == 2
 
+    def test_cd_prefix_without_disc(self):
+        assert parse_position("CD-01") == (1, None)
+        assert parse_position("CD-15") == (15, None)
+
     def test_case_insensitive(self):
         track, disc = parse_position("a1")
         assert track == 1
@@ -449,6 +453,12 @@ class TestParseReleaseUnparsedPositions:
         assert [t.disc_number for t in release.tracklist] == [None, None, None]
         assert release.total_discs == 1
         assert release.tracklist[1].position == "II"
+        assert release.unparsed_positions == []
+
+    def test_dvd_positions_skipped(self):
+        release = parse_release(self._data("CD-01", "CD-02", "DVD-01", "DVD2-01"))
+        assert [t.position for t in release.tracklist] == ["CD-01", "CD-02"]
+        assert [t.track_number for t in release.tracklist] == [1, 2]
         assert release.unparsed_positions == []
 
     def test_empty_position_unparsed(self):
