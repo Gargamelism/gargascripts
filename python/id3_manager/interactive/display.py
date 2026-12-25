@@ -15,7 +15,7 @@ from models import (
 
 
 def show_file_comparison(ui, audio_file: AudioFile) -> None:
-    filename = Path(audio_file.file_path).name
+    filename = audio_file.display_name
     print(f"\n{ui._c('bold', 'File:')} {filename}")
     print("-" * 60)
 

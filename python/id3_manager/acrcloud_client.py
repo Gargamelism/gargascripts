@@ -45,7 +45,11 @@ class ACRCloudClient:
         self._audio_handler = audio_handler
 
     def recognize(
-        self, audio_path: str, duration_seconds: int = 15, attempt: int = 0
+        self,
+        audio_path: str,
+        duration_seconds: int = 15,
+        attempt: int = 0,
+        window: Optional[tuple[float, Optional[float]]] = None,
     ) -> ACRCloudResult | int:
         """
         Recognize one segment of an audio file using ACRCloud.
@@ -57,6 +61,7 @@ class ACRCloudClient:
             audio_path: Path to audio file
             duration_seconds: Duration of segment to analyze
             attempt: Index of the segment position to use (0-3)
+            window: (start, end) seconds to sample within; end None means end of file
 
         Returns:
             ACRCloudResult if match found; otherwise an int: the ACRCloud status code,
@@ -67,17 +72,27 @@ class ACRCloudClient:
             requests.exceptions.RequestException: On HTTP/network errors
         """
         try:
-            duration_sec = self._audio_handler.get_audio_duration(audio_path)
+            if window and window[1] is not None:
+                end_sec = window[1]
+            else:
+                end_sec = self._audio_handler.get_audio_duration(audio_path)
         except Exception as e:
             logger.error(f"Error loading audio file {audio_path}: {e}")
             return GENERAL_ERROR_CODE
 
+        start_sec = window[0] if window else 0
+        length_sec = end_sec - start_sec
         positions_sec = [
-            duration_sec / 2,  # 50%
-            0,  # Start
-            duration_sec / 4,  # 25%
-            duration_sec * 3 / 4,  # 75%
+            start_sec + length_sec / 2,  # 50%
+            start_sec,  # Start
+            start_sec + length_sec / 4,  # 25%
+            start_sec + length_sec * 3 / 4,  # 75%
         ]
+        if window:
+            # Keep the segment from running into the next track
+            latest_sec = max(start_sec, end_sec - duration_seconds)
+            positions_sec = [min(p, latest_sec) for p in positions_sec]
+            duration_seconds = min(duration_seconds, length_sec)
 
         if attempt >= len(positions_sec):
             raise ValueError("attempt index exceeds available segment positions")
@@ -201,7 +216,10 @@ class ACRCloudClient:
         )
 
     def recognize_with_retry(
-        self, audio_path: str, max_attempts: int = 4
+        self,
+        audio_path: str,
+        max_attempts: int = 4,
+        window: Optional[tuple[float, Optional[float]]] = None,
     ) -> Optional[ACRCloudResult]:
         """
         Recognize audio, trying a different segment on each attempt.
@@ -212,6 +230,7 @@ class ACRCloudClient:
         Args:
             audio_path: Path to audio file
             max_attempts: Maximum number of attempts (at most 4, one per segment position)
+            window: (start, end) seconds to sample within (see `recognize`)
 
         Returns:
             ACRCloudResult if match found, None otherwise (including when the
@@ -219,7 +238,7 @@ class ACRCloudClient:
         """
         for attempt in range(max_attempts):
             try:
-                result = self.recognize(audio_path, attempt=attempt)
+                result = self.recognize(audio_path, attempt=attempt, window=window)
                 if isinstance(result, ACRCloudResult):
                     return result
                 logger.info(

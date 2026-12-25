@@ -9,17 +9,20 @@ from typing import Dict, List
 from models import AudioFile, AudioFormat, CollisionMap, DiscTrack
 from id3_handler import ID3Handler
 
+from . import cue as _cue
+
 logger = logging.getLogger(__name__)
 
 
 def apply_tag_changes(proc, audio_files: List[AudioFile]) -> None:
     write_failed = False
     tagged_now: List[AudioFile] = []
+    cue_files = [af for af in audio_files if af.cue_track]
     for af in audio_files:
-        if af.proposed_tags:
+        if af.proposed_tags and not af.cue_track:
             if proc.args.dry_run:
                 proc.prompts.print(
-                    f"  [DRY RUN] Would update: {Path(af.file_path).name}"
+                    f"  [DRY RUN] Would update: {af.display_name}"
                 )
             else:
                 try:
@@ -32,11 +35,16 @@ def apply_tag_changes(proc, audio_files: List[AudioFile]) -> None:
                     write_failed = True
                     break
                 if success:
-                    proc.prompts.print(f"  Updated: {Path(af.file_path).name}")
+                    proc.prompts.print(f"  Updated: {af.display_name}")
                     proc.stats.tags_updated += 1
                     tagged_now.append(af)
                 else:
                     proc.stats.errors.append(f"Failed to write tags: {af.file_path}")
+
+    if cue_files and not write_failed:
+        cue_ok, cue_tagged = _cue.apply_cue_changes(proc, cue_files)
+        write_failed = not cue_ok
+        tagged_now += cue_tagged
 
     if not write_failed and not proc.args.no_file_rename:
         proc._handle_file_renames(audio_files)
@@ -73,6 +81,8 @@ def backfill_disc_info(proc, audio_files: List[AudioFile]) -> None:
 def handle_file_renames(proc, audio_files: List[AudioFile]) -> None:
     renames = []
     for af in audio_files:
+        if af.cue_track:
+            continue  # renamed with its cue in apply_cue_changes
         metadata = af.proposed_tags or af.current_tags
         if not proc.folder_manager.should_rename_file(af.file_path, metadata):
             continue
@@ -131,6 +141,12 @@ def handle_folder_rename(proc, folder_path: str, audio_files: List[AudioFile]) -
 
     total_discs = proc.folder_manager.detect_multi_disc_from_metadata(audio_files)
 
+    if total_discs > 1 and any(af.cue_track for af in audio_files):
+        proc.prompts.print(
+            "  Skipping multi-disc reorganize: folder holds a cue image"
+        )
+        return
+
     if total_discs > 1:
         new_name = proc.folder_manager.generate_folder_name(year, album)
         current_name = Path(folder_path).name
@@ -183,6 +199,8 @@ def discover_audio_files(proc, folder_path: str) -> List[AudioFile]:
             except Exception as e:
                 proc.stats.malformed_files.append(str(file_path))
                 logger.warning(f"Malformed file (skipping): {file_path.name} - {e}")
+
+    audio_files = _cue.expand_cue_images(folder_path, audio_files)
 
     audio_files.sort(
         key=lambda af: (

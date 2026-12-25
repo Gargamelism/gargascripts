@@ -6,6 +6,7 @@ import unicodedata
 from pathlib import Path
 from typing import List, Optional
 
+import cue_splitter
 from audio_handler import LibrosaHandler
 from models import (
     AudioFile,
@@ -125,6 +126,13 @@ class ID3Processor:
             for audio_file in base.rglob(f"*{ext}", case_sensitive=False):
                 folders_to_process.add(str(audio_file.parent))
 
+        # Hidden folders include .cue_image/, where split originals are kept
+        folders_to_process = {
+            f
+            for f in folders_to_process
+            if not any(p.startswith(".") for p in Path(f).relative_to(base).parts)
+        }
+
         if not self.args.include_root:
             base_str = str(base.resolve())
             folders_to_process = {
@@ -144,6 +152,7 @@ class ID3Processor:
             self._process_folder(folder)
 
     def _process_folder(self, folder_path: str) -> None:
+        cue_splitter.offer_split(self, folder_path)
         audio_files = self._discover_audio_files(folder_path)
 
         if not audio_files:

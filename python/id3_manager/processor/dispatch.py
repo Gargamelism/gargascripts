@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Set
 
+import cue_splitter
 from models import (
     AudioFile,
     AudioFormat,
@@ -20,6 +21,7 @@ from models import (
 )
 from id3_handler import ID3Handler
 
+from . import cue as _cue
 from . import finalize as _finalize
 from . import matching as _matching
 
@@ -39,7 +41,7 @@ def process_files(
     folder_release: Optional[DiscogsRelease] = None
 
     for i, af in enumerate(audio_files):
-        proc.prompts.show_progress(i + 1, len(audio_files), Path(af.file_path).name)
+        proc.prompts.show_progress(i + 1, len(audio_files), af.display_name)
         folder_release = process_single_file_obj(proc, af, folder_release)
 
     _finalize.backfill_disc_info(proc, audio_files)
@@ -103,6 +105,30 @@ def process_single_file(proc: ID3Processor, file_path: str) -> None:
         current_tags=proc.id3_handler.read_tags(file_path),
     )
 
+    if af.format == AudioFormat.FLAC:
+        folder = str(Path(file_path).parent)
+        split_paths = {
+            Path(p) for p in cue_splitter.offer_split(proc, folder, only=file_path)
+        }
+        if split_paths:
+            split_files = _finalize.discover_audio_files(proc, folder)
+            process_files(
+                proc, [f for f in split_files if Path(f.file_path) in split_paths]
+            )
+            return
+
+        tracks = _cue.expand_cue_images(folder, [af])
+        if len(tracks) > 1:
+            if proc.args.rename_only:
+                proc.prompts.print(
+                    f"Skipping cue image under --rename-only: {Path(file_path).name}"
+                )
+            elif proc.args.edit_only:
+                proc.stats.skipped_files.extend(tracks)
+            else:
+                process_files(proc, tracks)
+            return
+
     if proc.args.rename_only:
         if af.needs_rename:
             _finalize.handle_file_renames(proc, [af])
@@ -135,16 +161,26 @@ def process_single_file_obj(proc: ID3Processor, af: AudioFile, folder_release=No
 
     acr_result = None
     if proc.acr_client:
-        proc.prompts.print(f"\n  Identifying: {Path(af.file_path).name}")
-        acr_result = proc.acr_client.recognize_with_retry(af.file_path)
+        proc.prompts.print(f"\n  Identifying: {af.display_name}")
+        if af.cue_track:
+            acr_result = proc.acr_client.recognize_with_retry(
+                af.file_path, window=(af.cue_track.start_sec, af.cue_track.end_sec)
+            )
+        else:
+            acr_result = proc.acr_client.recognize_with_retry(af.file_path)
         proc.stats.acr_lookups += 1
         af.acr_result = acr_result
 
         if acr_result:
             proc.prompts.show_acr_result(acr_result)
 
-    if not acr_result and proc.acr_client:
-        action = proc.prompts.handle_no_acr_match(af.file_path)
+    if not acr_result and (proc.acr_client or proc.discogs_client):
+        # With ACR skipped, search Discogs using the existing tags
+        action = (
+            proc.prompts.handle_no_acr_match(af.display_name)
+            if proc.acr_client
+            else NoACRMatchAction.EXISTING
+        )
 
         match action:
             case NoACRMatchAction.MANUAL:
@@ -158,6 +194,8 @@ def process_single_file_obj(proc: ID3Processor, af: AudioFile, folder_release=No
                 title = af.current_tags.title or ""
                 artist = af.current_tags.artist or ""
                 album = af.current_tags.album
+                if not artist and folder_release and folder_release.artists:
+                    artist = folder_release.artists[0]
 
                 if not artist:
                     proc.prompts.print(
@@ -199,7 +237,7 @@ def process_single_file_obj(proc: ID3Processor, af: AudioFile, folder_release=No
                 return folder_release
             else:
                 action = proc.prompts.handle_track_not_in_release(
-                    Path(af.file_path).name, folder_release.title
+                    af.display_name, folder_release.title
                 )
                 match action:
                     case TrackNotInReleaseAction.SEARCH:

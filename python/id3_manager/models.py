@@ -3,9 +3,13 @@
 import dataclasses
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, NamedTuple, Optional
+from pathlib import Path
+from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional
 
 from utils import file_needs_rename
+
+if TYPE_CHECKING:
+    from cue_sheet import CueSheet, CueTrack
 
 
 class AudioFormat(str, Enum):
@@ -221,14 +225,29 @@ class AudioFile:
     acr_result: Optional[ACRCloudResult] = None
     discogs_release: Optional[DiscogsRelease] = None
     discogs_track: Optional[DiscogsTrack] = None
+    # Set on virtual tracks: one AudioFile per cue track, all sharing one FLAC image.
+    cue_track: Optional["CueTrack"] = None
+    cue_sheet: Optional["CueSheet"] = None
+
+    @property
+    def _identity(self) -> tuple:
+        return self.file_path, self.cue_track.number if self.cue_track else None
 
     def __hash__(self):
-        return hash(self.file_path)
+        return hash(self._identity)
 
     def __eq__(self, other):
         if not isinstance(other, AudioFile):
             return False
-        return self.file_path == other.file_path
+        return self._identity == other._identity
+
+    @property
+    def display_name(self) -> str:
+        name = Path(self.file_path).name
+        if not self.cue_track:
+            return name
+        minutes, seconds = divmod(int(self.cue_track.start_sec), 60)
+        return f"{name} [{self.cue_track.number:02d} @ {minutes:02d}:{seconds:02d}]"
 
     @property
     def tag_status(self) -> TagStatus:
@@ -243,6 +262,8 @@ class AudioFile:
     @property
     def needs_rename(self) -> bool:
         """Check if file needs renaming based on current tags."""
+        if self.cue_track:
+            return False  # the image is renamed together with its cue
         return file_needs_rename(self.file_path, self.current_tags)
 
     @property

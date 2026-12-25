@@ -132,6 +132,23 @@ class InteractivePrompts:
             default=False,
         )
 
+    def confirm_cue_split(self, folder_name: str, images: list[tuple[str, int]]) -> bool:
+        if self.auto_yes:
+            for name, _ in images:
+                self.print(
+                    f"  Cue image found: {name}; not splitting under --yes "
+                    "(run without it to be offered a split)"
+                )
+            return False
+        print(f"\n{self._c('cyan', f'Cue image(s) found in {folder_name}:')}")
+        for name, track_count in images:
+            print(f"  {name} → {track_count} tracks")
+        return self._prompt_choice(
+            "Split into per-track FLACs? [y/N]:",
+            {"y": True, "yes": True, "n": False, "no": False},
+            default=False,
+        )
+
     def confirm_collision_resolution(
         self, collisions: CollisionMap
     ) -> CollisionResolutionAction:
@@ -140,7 +157,7 @@ class InteractivePrompts:
             print(self._c("yellow", f"  Disc {key.disc}, track {key.track}:"))
             for af in files:
                 tags = af.proposed_tags or af.current_tags
-                print(f"    {Path(af.file_path).name}  ->  {tags.title}")
+                print(f"    {af.display_name}  ->  {tags.title}")
         if self.auto_yes:
             print(
                 self._c(

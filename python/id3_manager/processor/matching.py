@@ -1,7 +1,6 @@
 """Discogs track matching and search flows."""
 
 import sys
-from pathlib import Path
 
 from models import (
     AudioFile,
@@ -72,14 +71,14 @@ def match_track_from_cached_release(proc, af: AudioFile, release, acr_result) ->
 
         if proposed.track_number is None:
             _warn_unparsed_position(proc, track, release)
-        proposed = proc.prompts.prompt_missing_fields(proposed, Path(af.file_path).name)
+        proposed = proc.prompts.prompt_missing_fields(proposed, af.display_name)
 
         if proposed:
             if proc.args.force and af.current_tags.is_complete():
                 cur = af.current_tags
                 if proposed.track_number != cur.track_number:
                     if not proc.prompts.confirm_force_override(
-                        af, Path(af.file_path).name, cur, proposed
+                        af, af.display_name, cur, proposed
                     ):
                         return True
             af.proposed_tags = proposed
@@ -110,7 +109,7 @@ def search_and_match_discogs(proc, af: AudioFile, acr_result):
                 )
                 proposed = proposed.merge_with(af.current_tags)
                 proposed = proc.prompts.prompt_missing_fields(
-                    proposed, Path(af.file_path).name
+                    proposed, af.display_name
                 )
                 if proposed is None:
                     proc.stats.skipped_files.append(af)
@@ -177,7 +176,7 @@ def search_and_match_discogs(proc, af: AudioFile, acr_result):
                 )
                 proposed = proposed.merge_with(af.current_tags)
                 proposed = proc.prompts.prompt_missing_fields(
-                    proposed, Path(af.file_path).name
+                    proposed, af.display_name
                 )
                 if proposed is None:
                     proc.stats.skipped_files.append(af)
@@ -293,7 +292,7 @@ def search_and_match_discogs(proc, af: AudioFile, acr_result):
         genre=release.genres[0] if release.genres else None,
     )
 
-    filename = Path(af.file_path).name
+    filename = af.display_name
     if proposed.track_number is None:
         _warn_unparsed_position(proc, track, release)
     proposed = proc.prompts.prompt_missing_fields(proposed, filename)
@@ -306,7 +305,7 @@ def search_and_match_discogs(proc, af: AudioFile, acr_result):
         cur = af.current_tags
         if proposed.track_number != cur.track_number:
             if not proc.prompts.confirm_force_override(
-                af, Path(af.file_path).name, cur, proposed
+                af, af.display_name, cur, proposed
             ):
                 return release
 

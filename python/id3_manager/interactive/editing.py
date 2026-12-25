@@ -1,7 +1,6 @@
 """Editing dialogs for InteractivePrompts."""
 
 import dataclasses
-from pathlib import Path
 from typing import List
 
 from .line_input import read_line
@@ -16,7 +15,7 @@ def handle_edit_track(ui, audio_files: List[AudioFile]) -> None:
 
     print(f"\n{ui._c('cyan', 'Select track to edit:')}")
     for i, af in enumerate(editable_files, 1):
-        filename = Path(af.file_path).name
+        filename = af.display_name
         title = af.proposed_tags.title if af.proposed_tags else "(no proposed tags)"
         print(f"  [{i}] {filename}")
         print(f"      Proposed title: {title}")
@@ -47,7 +46,7 @@ def edit_collision_files(ui, collisions: CollisionMap) -> None:
     for i, af in enumerate(files, 1):
         tags = af.proposed_tags or af.current_tags
         print(
-            f"  [{i}] {Path(af.file_path).name}  ->  track {tags.track_number}, {tags.title}"
+            f"  [{i}] {af.display_name}  ->  track {tags.track_number}, {tags.title}"
         )
     print("  [c] Cancel (back to collision menu)")
 
@@ -140,7 +139,7 @@ def review_skipped_files(ui, skipped_files: List[AudioFile]) -> None:
             f"\n{ui._c('cyan', f'Skipped files ({len(skipped_files)}) — select to edit:')}"
         )
         for i, af in enumerate(skipped_files, 1):
-            filename = Path(af.file_path).name
+            filename = af.display_name
             tags = af.proposed_tags or af.current_tags
             title = tags.title or ui._c("dim", "(no title)")
             artist = tags.artist or ui._c("dim", "(no artist)")
@@ -181,7 +180,7 @@ def edit_track_fields(ui, audio_file: AudioFile) -> None:
 
     proposed = audio_file.proposed_tags
     current = audio_file.current_tags
-    filename = Path(audio_file.file_path).name
+    filename = audio_file.display_name
 
     conflicts = current.conflicts_with(proposed)
     if conflicts:
