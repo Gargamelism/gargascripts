@@ -36,22 +36,22 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="""
 Examples:
   # Process a single album folder
-  python -m id3_manager /path/to/album
+  python main.py /path/to/album
 
   # Process with auto-confirmation
-  python -m id3_manager /path/to/album --yes
+  python main.py /path/to/album --yes
 
   # Dry run to preview changes
-  python -m id3_manager /path/to/album --dry-run
+  python main.py /path/to/album --dry-run
 
   # Process recursively
-  python -m id3_manager /path/to/music --recursive
+  python main.py /path/to/music --recursive
 
   # Skip folder renaming
-  python -m id3_manager /path/to/album --no-rename
+  python main.py /path/to/album --no-rename
 
   # Only rename files based on existing ID3 tags (no lookups)
-  python -m id3_manager /path/to/album --rename-only
+  python main.py /path/to/album --rename-only
 """,
     )
 
