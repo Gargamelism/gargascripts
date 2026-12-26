@@ -27,25 +27,23 @@ def generate_disc_folder_name(disc_number: int) -> str:
     return f"CD{disc_number}"
 
 
-def generate_filename(metadata, extension: str) -> Optional[str]:
-    if not all(
-        [
-            metadata.album_artist or metadata.artist,
-            metadata.album,
-            metadata.track_number,
-            metadata.title,
-        ]
-    ):
+def album_prefix(metadata) -> Optional[str]:
+    """'Artist - Album', plus ' CD<n>' for multi-disc albums; None if either is missing."""
+    artist = metadata.album_artist or metadata.artist
+    if not artist or not metadata.album:
         return None
-    artist = sanitize_name(metadata.album_artist or metadata.artist)
-    album = sanitize_name(metadata.album)
+    prefix = f"{sanitize_name(artist)} - {sanitize_name(metadata.album)}"
+    if metadata.disc_number and metadata.total_discs and metadata.total_discs > 1:
+        prefix += f" CD{metadata.disc_number}"
+    return prefix
+
+
+def generate_filename(metadata, extension: str) -> Optional[str]:
+    prefix = album_prefix(metadata)
+    if not prefix or not metadata.track_number or not metadata.title:
+        return None
     title = sanitize_name(metadata.title)
-    track_num = f"{metadata.track_number:02d}"
-    if metadata.disc_number and (metadata.total_discs and metadata.total_discs > 1):
-        album_part = f"{album} CD{metadata.disc_number}"
-    else:
-        album_part = album
-    return f"{artist} - {album_part} - {track_num} - {title}{extension}"
+    return f"{prefix} - {metadata.track_number:02d} - {title}{extension}"
 
 
 def parse_folder_name(

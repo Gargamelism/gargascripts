@@ -12,10 +12,19 @@ flowchart TD
     PathType -->|dir| ProcessFolder
 
     Recursive --> ProcessFolder["_process_folder(folder_path)"]
-    SingleFile --> ProcessFiles
+    SingleFile --> SingleCue["FLAC + .cue image: offer_split()\nsplit tracks, or virtual tracks if declined"]
+    SingleCue --> ProcessFiles
 
-    ProcessFolder --> DiscoverFiles["discover_audio_files()\nread current tags via ID3Handler"]
-    DiscoverFiles --> RenameOnly{--rename-only?}
+    ProcessFolder --> CueOffer{"offer_split()\nFLAC + .cue image in the folder\nor its disc subfolders: split it?"}
+    CueOffer -->|accepted| CueSplit["split_and_stash()\none FLAC per track\noriginals → .cue_image/"]
+    CueOffer -->|"no image, declined, or not offered\n(--yes, --dry-run, --rename-only, --edit-only)"| DiscoverFiles
+    CueSplit --> DiscoverFiles["discover_audio_files()\nread current tags via ID3Handler"]
+    DiscoverFiles --> ExpandCue["expand_cue_images()\nunsplit image → one virtual track per cue track"]
+    ExpandCue --> HasAudio{Audio files\nin folder?}
+    HasAudio -->|yes| RenameOnly{--rename-only?}
+    HasAudio -->|no| OnlyDiscs{"Disc subfolders, and not\n--rename-only / --edit-only?"}
+    OnlyDiscs -->|yes| NormalizeDiscs
+    OnlyDiscs -->|no| Done
 
     RenameOnly -->|yes| RenameFlow["_handle_file_renames()\n_handle_folder_rename()"]
     RenameOnly -->|no| DetectDisc["detect_multi_disc_structure()"]
@@ -51,7 +60,8 @@ flowchart TD
     Choice -->|Apply| ApplyTags
 
     ApplyTags["apply_tag_changes()"] --> WriteID3["ID3Handler.write_tags()\npreserve existing tags"]
-    WriteID3 --> FileRenames["_handle_file_renames()\nFolderManager.rename_audio_file()\n+ mirror via RemoteSync.moveto()"]
+    WriteID3 --> CueApply["apply_cue_changes()\nvirtual tracks only: update .cue + album tags in the FLAC\nrename the pair"]
+    CueApply --> FileRenames["_handle_file_renames()\nFolderManager.rename_audio_file()\n+ mirror via RemoteSync.moveto()"]
     FileRenames --> ODPush{OneDrive\nenabled?}
     ODPush -->|yes| CopyTo["RemoteSync.copyto()\npush each tagged file"]
     ODPush -->|no| FolderRename

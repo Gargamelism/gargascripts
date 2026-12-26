@@ -7,7 +7,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from cue_sheet import find_images, parse_cue, resolve_image_path, write_cue
+from cue_sheet import (
+    CueEditor,
+    find_images,
+    parse_cue,
+    resolve_image_path,
+    write_cue,
+)
 from models import TrackMetadata
 
 CUE = """REM GENRE "Alt Rock"
@@ -56,7 +62,7 @@ def test_round_trip_is_byte_identical(tmp_path, encoding, newline):
     sheet = parse_cue(path)
     assert sheet.performer == "Café"
     assert (sheet.encoding, sheet.newline) == (encoding, newline)
-    assert write_cue(sheet, {}, None) == path.read_bytes()
+    assert write_cue(CueEditor(sheet), {}, None) == path.read_bytes()
 
 
 def test_unquoted_file_name(tmp_path):
@@ -96,7 +102,7 @@ def test_unreadable_raises_value_error(tmp_path):
 def test_write_replaces_and_inserts_only_what_changes(tmp_path):
     sheet = parse_cue(_write(tmp_path))
     out = write_cue(
-        sheet,
+        CueEditor(sheet),
         {
             1: TrackMetadata(title='The "One"'),
             2: TrackMetadata(title="Two", artist="Band"),
@@ -117,16 +123,23 @@ def test_write_replaces_and_inserts_only_what_changes(tmp_path):
     assert out == expected  # the full date stays: it already carries the year
 
 
+def test_matching_title_with_inner_quotes_is_untouched(tmp_path):
+    path = _write(tmp_path, CUE.replace('"One"', '"The "One" x"'))
+    sheet = parse_cue(path)
+    same = {1: TrackMetadata(title=sheet.tracks[0].title)}
+    assert write_cue(CueEditor(sheet), same, None) == path.read_bytes()
+
+
 def test_missing_header_lines_go_before_file_with_crlf(tmp_path):
     text = CUE.split("\n", 5)[5].replace("\n", "\r\n")
     sheet = parse_cue(_write(tmp_path, text))
-    out = write_cue(sheet, {}, TrackMetadata(album="A", year=2001))
+    out = write_cue(CueEditor(sheet), {}, TrackMetadata(album="A", year=2001))
     assert out.startswith(b'TITLE "A"\r\nREM DATE 2001\r\nFILE ')
 
 
 def test_unencodable_value_switches_to_utf8_bom(tmp_path):
     path = _write(tmp_path, CUE.replace("Band", "Café"), encoding="cp1252")
-    out = write_cue(parse_cue(path), {1: TrackMetadata(title="日本")}, None)
+    out = write_cue(CueEditor(parse_cue(path)), {1: TrackMetadata(title="日本")}, None)
     assert out.startswith(b"\xef\xbb\xbf")
     assert "Café" in out.decode("utf-8-sig") and "日本" in out.decode("utf-8-sig")
 

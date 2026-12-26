@@ -3,7 +3,7 @@
 import codecs
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 SECONDS_PER_MINUTE = 60
 FRAMES_PER_SECOND = 75
+_DATA_TRACK = -1  # section of lines that belong to a non-audio track
 _INDEX_POSITION_RE = re.compile(r"(\d+):(\d{1,2}):(\d{1,2})")
 _LINE_BREAKS_RE = re.compile(r"[\r\n]+")
 _YEAR_RE = re.compile(r"\d{4}")
@@ -64,8 +65,6 @@ class CueSheet:
     encoding: CueEncoding
     newline: str
     lines: List[str]  # split on "\n"; CRLF files keep their "\r" so rewrites are exact
-    # Every virtual AudioFile of this image, so a pair rename reaches all of them.
-    siblings: list = field(default_factory=list, repr=False, compare=False)
 
 
 def _unquote(value: str) -> Optional[str]:
@@ -86,7 +85,8 @@ def _scan(
 ) -> Iterator[Tuple[int, Optional[int], CueKeyword, str]]:
     """Yield (line index, section, keyword, rest) for the lines we understand.
 
-    section is None in the header, the track number in an audio track, -1 in a data track."""
+    section is None in the header, the track number in an audio track,
+    _DATA_TRACK in a data track."""
     section: Optional[int] = None
     for i, line in enumerate(lines):
         word, rest = _split_word(line)
@@ -98,7 +98,7 @@ def _scan(
                         yield i, section, CueKeyword(word.upper()), rest
             case CueKeyword.TRACK:
                 number, kind = _split_word(rest)
-                section = int(number) if kind.upper() == "AUDIO" else -1
+                section = int(number) if kind.upper() == "AUDIO" else _DATA_TRACK
                 yield i, section, CueKeyword.TRACK, rest
             case (
                 CueKeyword.FILE
@@ -150,7 +150,7 @@ def parse_cue(path) -> CueSheet:
         match key:
             case CueKeyword.FILE:
                 files.append(rest)
-            case _ if section == -1:
+            case _ if section == _DATA_TRACK:
                 continue
             case CueKeyword.TRACK:
                 if section in tracks:
@@ -199,7 +199,7 @@ def parse_cue(path) -> CueSheet:
         file_name=file_name,
         title=header.get(CueKeyword.TITLE),
         performer=header.get(CueKeyword.PERFORMER),
-        date=header.get(CueKeyword.DATE) and _unquote(header[CueKeyword.DATE]),
+        date=header.get(CueKeyword.DATE),
         genre=header.get(CueKeyword.GENRE),
         tracks=cue_tracks,
         is_single_image=is_single_image,
@@ -209,86 +209,109 @@ def parse_cue(path) -> CueSheet:
     )
 
 
+def _clean(value) -> str:
+    # CUE has no escaping and is line-based
+    return _LINE_BREAKS_RE.sub(" ", str(value)).replace('"', "'")
+
+
+class CueEditor:
+    """Replaces or inserts values in a cue's lines, leaving every other line as it was."""
+
+    def __init__(self, sheet: CueSheet):
+        self.sheet = sheet
+        self._lines = sheet.lines
+        self._new_line_end = "\r" if sheet.newline == "\r\n" else ""
+        self._positions: Dict[Tuple[Optional[int], CueKeyword], Tuple[int, str]] = {}
+        for i, section, key, rest in _scan(sheet.lines):
+            self._positions.setdefault(
+                (None if key == CueKeyword.FILE else section, key), (i, rest)
+            )
+        # Edits by original line index, applied together in text()
+        self._replaced: Dict[int, str] = {}
+        self._before: Dict[int, List[str]] = {}
+        self._after: Dict[int, List[str]] = {}
+
+    def put(self, section: Optional[int], key: CueKeyword, value) -> None:
+        """Set a track's value, or an album value when section is None."""
+        if not value:
+            return
+        new = _clean(value)
+        existing = self._positions.get((section, key))
+        if existing:
+            index, rest = existing
+            old = _clean(_unquote(rest) or "")
+            # A full date such as 1999-05-01 already carries the year
+            if old == new or (key == CueKeyword.DATE and old.startswith(new)):
+                return
+            self._replace(index, self._format(key, new))
+        else:
+            self._insert(section, self._format(key, new))
+
+    def set_file_name(self, name: str) -> None:
+        index, rest = self._positions[(None, CueKeyword.FILE)]
+        kind = rest.split()[-1]
+        self._replace(index, f'FILE "{_clean(name)}" {kind}')
+
+    def text(self) -> str:
+        edited: List[str] = []
+        for i, line in enumerate(self._lines):
+            edited.extend(self._before.get(i, []))
+            edited.append(self._replaced.get(i, line))
+            edited.extend(self._after.get(i, []))
+        return "\n".join(edited)
+
+    @staticmethod
+    def _format(key: CueKeyword, value: str) -> str:
+        match key:
+            case CueKeyword.DATE:
+                return f"REM {key} {value}"
+            case CueKeyword.GENRE:
+                return f'REM {key} "{value}"'
+            case _:
+                return f'{key} "{value}"'
+
+    def _indent(self, index: int) -> str:
+        line = self._lines[index]
+        return line[: len(line) - len(line.lstrip())].rstrip("\r")
+
+    def _replace(self, index: int, content: str) -> None:
+        line_end = "\r" if self._lines[index].endswith("\r") else ""
+        self._replaced[index] = f"{self._indent(index)}{content}{line_end}"
+
+    def _insert(self, section: Optional[int], content: str) -> None:
+        """Add an album line before FILE, or a track line after its TRACK."""
+        content += self._new_line_end
+        if section is None:
+            index, _ = self._positions[(None, CueKeyword.FILE)]
+            self._before.setdefault(index, []).append(content)
+        else:
+            index, _ = self._positions[(section, CueKeyword.TRACK)]
+            indent = self._indent(index + 1) if index + 1 < len(self._lines) else ""
+            self._after.setdefault(index, []).append(f"{indent or '    '}{content}")
+
+
 def write_cue(
-    sheet: CueSheet,
+    editor: CueEditor,
     updates: Dict[int, TrackMetadata],
     album: Optional[TrackMetadata],
     file_name: Optional[str] = None,
 ) -> bytes:
-    """Return the cue's bytes with the given values replaced or inserted.
+    """Return the bytes of the editor's cue with the given values replaced or inserted.
 
     None values and values that already match leave their line untouched."""
-    lines = sheet.lines
-    positions: Dict[Tuple[Optional[int], CueKeyword], Tuple[int, str]] = {}
-    for i, section, key, rest in _scan(lines):
-        positions.setdefault(
-            (None if key == CueKeyword.FILE else section, key), (i, rest)
-        )
-
-    replaced: Dict[int, str] = {}
-    before: Dict[int, List[str]] = {}
-    after: Dict[int, List[str]] = {}
-    file_index, file_rest = positions[(None, CueKeyword.FILE)]
-
-    def clean(value) -> str:
-        # CUE has no escaping and is line-based
-        return _LINE_BREAKS_RE.sub(" ", str(value)).replace('"', "'")
-
-    def indent_of(index: int) -> str:
-        line = lines[index]
-        return line[: len(line) - len(line.lstrip())].rstrip("\r")
-
-    def replace_line(index: int, content: str) -> None:
-        eol = "\r" if lines[index].endswith("\r") else ""
-        replaced[index] = f"{indent_of(index)}{content}{eol}"
-
-    def put(section: Optional[int], key: CueKeyword, value, prefix: str = "") -> None:
-        if not value:
-            return
-        new = clean(value)
-        content = (
-            f"{prefix}{key} {new}"
-            if key == CueKeyword.DATE
-            else f'{prefix}{key} "{new}"'
-        )
-        existing = positions.get((section, key))
-        if existing:
-            index, rest = existing
-            old = _unquote(rest) or ""
-            # A full date such as 1999-05-01 already carries the year
-            if old == new or (key == CueKeyword.DATE and old.startswith(new)):
-                return
-            replace_line(index, content)
-            return
-        eol = "\r" if sheet.newline == "\r\n" else ""
-        if section is None:
-            before.setdefault(file_index, []).append(content + eol)
-        else:
-            index = positions[(section, CueKeyword.TRACK)][0]
-            indent = indent_of(index + 1) if index + 1 < len(lines) else ""
-            after.setdefault(index, []).append(f"{indent or '    '}{content}{eol}")
-
     for number, metadata in updates.items():
-        put(number, CueKeyword.TITLE, metadata.title)
-        put(number, CueKeyword.PERFORMER, metadata.artist)
-
+        editor.put(number, CueKeyword.TITLE, metadata.title)
+        editor.put(number, CueKeyword.PERFORMER, metadata.artist)
     if album:
-        put(None, CueKeyword.TITLE, album.album)
-        put(None, CueKeyword.PERFORMER, album.album_artist)
-        put(None, CueKeyword.DATE, album.year, "REM ")
-        put(None, CueKeyword.GENRE, album.genre, "REM ")
-
+        editor.put(None, CueKeyword.TITLE, album.album)
+        editor.put(None, CueKeyword.PERFORMER, album.album_artist)
+        editor.put(None, CueKeyword.DATE, album.year)
+        editor.put(None, CueKeyword.GENRE, album.genre)
     if file_name:
-        kind = file_rest.split()[-1]
-        replace_line(file_index, f'FILE "{clean(file_name)}" {kind}')
+        editor.set_file_name(file_name)
 
-    out: List[str] = []
-    for i, line in enumerate(lines):
-        out.extend(before.get(i, []))
-        out.append(replaced.get(i, line))
-        out.extend(after.get(i, []))
-
-    text = "\n".join(out)
+    sheet = editor.sheet
+    text = editor.text()
     try:
         return text.encode(sheet.encoding)
     except UnicodeEncodeError:

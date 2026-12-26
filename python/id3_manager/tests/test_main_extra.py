@@ -687,17 +687,22 @@ class TestProcessSingleFileObjNoACR:
         # Should not skip (artist was present)
         assert p.stats.files_skipped == 0
 
-    def test_handle_no_acr_existing_no_artist_prompts(self, config, args, prompts):
-        args.skip_acr = False
+    @pytest.mark.parametrize("skip_acr", [False, True])
+    @pytest.mark.parametrize("auto_yes", [False, True])
+    def test_existing_tags_without_artist(
+        self, config, args, prompts, skip_acr, auto_yes
+    ):
+        """The artist is asked for, except under --yes; without one the file is skipped."""
+        args.skip_acr = skip_acr
         p = _proc(config, args, prompts)
-        p.acr_client = Mock()
-        p.acr_client.recognize_with_retry = Mock(return_value=None)
-        p.discogs_client = None
+        p.acr_client = None if skip_acr else Mock()
+        if p.acr_client:
+            p.acr_client.recognize_with_retry.return_value = None
+        p.discogs_client = Mock()
 
+        prompts.auto_yes = auto_yes
         prompts.handle_no_acr_match.return_value = NoACRMatchAction.EXISTING
-        prompts.get_modified_search_query = Mock(
-            return_value=("", "")
-        )  # no artist → skip
+        prompts.get_modified_search_query = Mock(return_value=("", ""))
 
         af = AudioFile(
             file_path="/f/s.mp3",
@@ -705,6 +710,7 @@ class TestProcessSingleFileObjNoACR:
             current_tags=TrackMetadata(title="Song", artist=None, album="Album"),
         )
         p._process_single_file_obj(af)
+        assert prompts.get_modified_search_query.called is not auto_yes
         assert p.stats.files_skipped == 1
 
     def test_handle_no_acr_quit_exits(self, config, args, prompts):

@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Set
 
-import cue_splitter
 from models import (
     AudioFile,
     AudioFormat,
@@ -24,6 +23,7 @@ from id3_handler import ID3Handler
 from . import cue as _cue
 from . import finalize as _finalize
 from . import matching as _matching
+from . import split as _split
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,31 @@ def process_files(
             _finalize.handle_file_renames(proc, files_only_needing_rename)
 
 
+def _process_cue_image(proc: ID3Processor, af: AudioFile) -> bool:
+    """Process a FLAC image that has a cue; return False if this file isn't one."""
+    folder = str(Path(af.file_path).parent)
+    split_paths = {
+        Path(p) for p in _split.offer_split(proc, folder, only=af.file_path)
+    }
+    if split_paths:
+        split_files = _finalize.discover_audio_files(proc, folder)
+        process_files(proc, [f for f in split_files if Path(f.file_path) in split_paths])
+        return True
+
+    tracks = _cue.expand_cue_images(folder, [af])
+    if len(tracks) < 2:
+        return False
+    if proc.args.rename_only:
+        proc.prompts.print(
+            f"Skipping cue image under --rename-only: {Path(af.file_path).name}"
+        )
+    elif proc.args.edit_only:
+        proc.stats.skipped_files.extend(tracks)
+    else:
+        process_files(proc, tracks)
+    return True
+
+
 def process_single_file(proc: ID3Processor, file_path: str) -> None:
     if not ID3Handler.is_supported(file_path):
         logger.warning(f"Unsupported format: {file_path}")
@@ -105,29 +130,8 @@ def process_single_file(proc: ID3Processor, file_path: str) -> None:
         current_tags=proc.id3_handler.read_tags(file_path),
     )
 
-    if af.format == AudioFormat.FLAC:
-        folder = str(Path(file_path).parent)
-        split_paths = {
-            Path(p) for p in cue_splitter.offer_split(proc, folder, only=file_path)
-        }
-        if split_paths:
-            split_files = _finalize.discover_audio_files(proc, folder)
-            process_files(
-                proc, [f for f in split_files if Path(f.file_path) in split_paths]
-            )
-            return
-
-        tracks = _cue.expand_cue_images(folder, [af])
-        if len(tracks) > 1:
-            if proc.args.rename_only:
-                proc.prompts.print(
-                    f"Skipping cue image under --rename-only: {Path(file_path).name}"
-                )
-            elif proc.args.edit_only:
-                proc.stats.skipped_files.extend(tracks)
-            else:
-                process_files(proc, tracks)
-            return
+    if af.format == AudioFormat.FLAC and _process_cue_image(proc, af):
+        return
 
     if proc.args.rename_only:
         if af.needs_rename:
@@ -197,7 +201,7 @@ def process_single_file_obj(proc: ID3Processor, af: AudioFile, folder_release=No
                 if not artist and folder_release and folder_release.artists:
                     artist = folder_release.artists[0]
 
-                if not artist:
+                if not artist and not proc.prompts.auto_yes:
                     proc.prompts.print(
                         f"  Existing tags — title: '{title}', album: '{album or ''}'"
                     )

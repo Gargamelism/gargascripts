@@ -227,7 +227,7 @@ class AudioFile:
     discogs_track: Optional[DiscogsTrack] = None
     # Set on virtual tracks: one AudioFile per cue track, all sharing one FLAC image.
     cue_track: Optional["CueTrack"] = None
-    cue_sheet: Optional["CueSheet"] = None
+    cue_image: Optional["CueImage"] = None
 
     @property
     def _identity(self) -> tuple:
@@ -277,6 +277,14 @@ class AudioFile:
     def inferred_disc_number(self) -> Optional[int]:
         """Return disc_number already set in proposed_tags (e.g. from folder structure), if any."""
         return self.proposed_tags.disc_number if self.proposed_tags else None
+
+
+@dataclass
+class CueImage:
+    """A FLAC image with a cue, and the virtual tracks made from it."""
+
+    sheet: "CueSheet"
+    tracks: List[AudioFile] = field(default_factory=list, repr=False)
 
 
 CollisionMap = Dict[DiscTrack, List[AudioFile]]

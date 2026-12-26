@@ -6,7 +6,6 @@ import unicodedata
 from pathlib import Path
 from typing import List, Optional
 
-import cue_splitter
 from audio_handler import LibrosaHandler
 from models import (
     AudioFile,
@@ -27,6 +26,7 @@ from discogs_client import DiscogsClient
 from . import dispatch as _dispatch
 from . import matching as _matching
 from . import finalize as _finalize
+from . import split as _split
 from . import sync as _sync
 
 logger = logging.getLogger(__name__)
@@ -152,10 +152,14 @@ class ID3Processor:
             self._process_folder(folder)
 
     def _process_folder(self, folder_path: str) -> None:
-        cue_splitter.offer_split(self, folder_path)
+        _split.offer_split(self, folder_path)
         audio_files = self._discover_audio_files(folder_path)
 
         if not audio_files:
+            discs = self.folder_manager.detect_multi_disc_structure(folder_path)
+            if len(discs) > 1 and not (self.args.rename_only or self.args.edit_only):
+                self._process_folder_lookups(folder_path, audio_files)
+                return
             self.prompts.print(f"No audio files found in: {folder_path}")
             return
 
