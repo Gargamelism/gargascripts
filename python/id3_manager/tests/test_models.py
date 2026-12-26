@@ -3,10 +3,25 @@
 import sys
 from pathlib import Path
 
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from models import TrackMetadata, TagStatus, AudioFile
+from models import AudioFile, AudioFormat, TagStatus, TrackMetadata
+
+
+@pytest.mark.parametrize(
+    "fmt, extension",
+    [
+        (AudioFormat.MP3, ".mp3"),
+        (AudioFormat.FLAC, ".flac"),
+        (AudioFormat.M4A, ".m4a"),
+        (AudioFormat.WMA, ".wma"),
+        (AudioFormat.OGG, ".ogg"),
+    ],
+)
+def test_audio_format_extension(fmt, extension):
+    assert fmt.extension == extension
 
 
 class TestTrackMetadata:

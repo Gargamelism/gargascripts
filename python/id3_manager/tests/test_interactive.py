@@ -12,6 +12,7 @@ from interactive import InteractivePrompts
 from models import (
     TrackMetadata,
     AudioFile,
+    DiscogsRelease,
     ProcessingStats,
     ACRCloudResult,
     ConfirmAction,
@@ -537,3 +538,26 @@ class TestGetModifiedSearchQuery:
             artist, track = prompts.get_modified_search_query("Default", "Default")
             assert artist == "New Artist"
             assert track == "New Track"
+
+
+class TestConfirmSplits:
+    """confirm_vinyl_split and confirm_cue_split default to no, also under --yes."""
+
+    @pytest.fixture(params=["vinyl", "cue"])
+    def confirm(self, request):
+        release = DiscogsRelease(
+            release_id=1, title="LP", artists=["A"], year=1970, total_discs=2
+        )
+        if request.param == "vinyl":
+            return lambda ui: ui.confirm_vinyl_split(release)
+        return lambda ui: ui.confirm_cue_split("Album", [("a.flac", 3)])
+
+    @pytest.mark.parametrize("answer, expected", [("y", True), ("", False)])
+    def test_answers(self, prompts, confirm, answer, expected):
+        with patch("builtins.input", return_value=answer):
+            assert confirm(prompts) is expected
+
+    def test_auto_yes_declines_without_asking(self, prompts_auto_yes, confirm):
+        with patch("builtins.input") as mock_input:
+            assert confirm(prompts_auto_yes) is False
+        mock_input.assert_not_called()

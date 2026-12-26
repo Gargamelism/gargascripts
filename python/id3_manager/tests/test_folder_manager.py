@@ -373,6 +373,7 @@ class TestRenameAudioFile:
         result = folder_manager.rename_audio_file("/path/to/song.mp3", "song.mp3")
         assert result.success is True
         assert result.message == "File already has correct name"
+        assert result.unchanged is True
 
     def test_dry_run_returns_would_rename(self, folder_manager):
         """Should return would-rename message in dry run."""
@@ -391,6 +392,7 @@ class TestRenameFolder:
         result = folder_manager.rename_folder("/path/to/Album", "Album")
         assert result.success is True
         assert result.message == "Folder already has correct name"
+        assert result.unchanged is True
 
     def test_dry_run_returns_would_rename(self, folder_manager):
         """Should return would-rename message in dry run."""

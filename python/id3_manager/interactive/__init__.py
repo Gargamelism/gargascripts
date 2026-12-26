@@ -14,6 +14,7 @@ from models import (
     ConfirmAction,
     CollisionMap,
     CollisionResolutionAction,
+    ForceOverrideAction,
     NoACRMatchAction,
     NoDiscogsMatchAction,
     TrackNotInReleaseAction,
@@ -22,6 +23,8 @@ from . import display as _display
 from . import editing as _editing
 from . import search as _search
 from .line_input import read_line
+
+YES_NO_CHOICES = {"y": True, "yes": True, "n": False, "no": False}
 
 
 class InteractivePrompts:
@@ -116,7 +119,7 @@ class InteractivePrompts:
         print(f"  New:     {self._c('green', new_name)}")
         return self._prompt_choice(
             "Rename folder? [y/N]:",
-            {"y": True, "yes": True, "n": False, "no": False},
+            YES_NO_CHOICES,
             default=False,
         )
 
@@ -128,7 +131,7 @@ class InteractivePrompts:
         )
         return self._prompt_choice(
             "Is it split into discs on your side? [y/N]:",
-            {"y": True, "yes": True, "n": False, "no": False},
+            YES_NO_CHOICES,
             default=False,
         )
 
@@ -145,7 +148,7 @@ class InteractivePrompts:
             print(f"  {name} → {track_count} tracks")
         return self._prompt_choice(
             "Split into per-track FLACs? [y/N]:",
-            {"y": True, "yes": True, "n": False, "no": False},
+            YES_NO_CHOICES,
             default=False,
         )
 
@@ -204,23 +207,25 @@ class InteractivePrompts:
             choice = self._prompt_choice(
                 f"Override existing tags for {filename}? [y/e(dit)/N]:",
                 {
-                    "y": "accept",
-                    "yes": "accept",
-                    "e": "edit",
-                    "edit": "edit",
-                    "n": "decline",
-                    "no": "decline",
+                    "y": ForceOverrideAction.ACCEPT,
+                    "yes": ForceOverrideAction.ACCEPT,
+                    "e": ForceOverrideAction.EDIT,
+                    "edit": ForceOverrideAction.EDIT,
+                    "n": ForceOverrideAction.DECLINE,
+                    "no": ForceOverrideAction.DECLINE,
                 },
-                default="decline",
+                default=ForceOverrideAction.DECLINE,
             )
-            if choice == "accept":
-                return True
-            if choice == "decline":
-                return False
-            prev = af.proposed_tags
-            af.proposed_tags = proposed
-            self._edit_track_fields(af)
-            af.proposed_tags = prev
+            match choice:
+                case ForceOverrideAction.ACCEPT:
+                    return True
+                case ForceOverrideAction.DECLINE:
+                    return False
+                case ForceOverrideAction.EDIT:
+                    prev = af.proposed_tags
+                    af.proposed_tags = proposed
+                    self._edit_track_fields(af)
+                    af.proposed_tags = prev
 
     def confirm_file_renames(self, renames: list) -> bool:
         if self.auto_yes:
@@ -232,7 +237,7 @@ class InteractivePrompts:
             self.show_file_rename(Path(current_path).name, new_name)
         return self._prompt_choice(
             "Apply file renames? [y/N]:",
-            {"y": True, "yes": True, "n": False, "no": False},
+            YES_NO_CHOICES,
             default=False,
         )
 
@@ -246,7 +251,7 @@ class InteractivePrompts:
             print(f"  {folder}")
         return self._prompt_choice(
             "Sync to OneDrive now? [y/N]:",
-            {"y": True, "yes": True, "n": False, "no": False},
+            YES_NO_CHOICES,
             default=False,
         )
 

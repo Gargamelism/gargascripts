@@ -149,3 +149,9 @@ class TestSyncFolder:
             run.return_value = MagicMock(returncode=0, stdout="", stderr="")
             sync.sync_folder(album_folder, timeout=999)
         assert run.call_args.kwargs.get("timeout") == 999
+
+    def test_default_timeout(self, sync, album_folder):
+        with patch("subprocess.run") as run:
+            run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+            sync.sync_folder(album_folder)
+        assert run.call_args.kwargs["timeout"] == 600

@@ -1,5 +1,6 @@
 """Extra coverage tests for discogs_client.py."""
 
+import logging
 import sys
 import time
 from pathlib import Path
@@ -81,6 +82,14 @@ class TestRespectRateLimit:
         mock_sleep.assert_called_with(60)
         assert client.rate_limit_remaining == 60
 
+    @pytest.mark.parametrize("remaining, sleeps", [(5, [60]), (6, [])])
+    def test_low_quota_boundary(self, client, remaining, sleeps):
+        client.rate_limit_remaining = remaining
+        client._last_request_time = 0  # long ago
+        with patch("discogs_client.time.sleep") as mock_sleep:
+            client._respect_rate_limit()
+        assert [c.args[0] for c in mock_sleep.call_args_list] == sleeps
+
 
 # ---------------------------------------------------------------------------
 # _update_rate_limit
@@ -94,8 +103,11 @@ class TestUpdateRateLimit:
         assert client.rate_limit_remaining == 42
 
     def test_no_header_does_not_crash(self, client):
-        resp = _make_resp({}, headers={})
-        client._update_rate_limit(resp)  # should not raise
+        client.rate_limit_remaining = 17
+        resp = _make_resp({})
+        resp.headers = {}  # _make_resp replaces an empty dict with the default header
+        client._update_rate_limit(resp)
+        assert client.rate_limit_remaining == 17
 
     def test_updates_last_request_time(self, client):
         client._last_request_time = 0
@@ -156,7 +168,7 @@ class TestGetRelease:
         assert release is not None
         assert release.title == "Test Album"
 
-    def test_returns_none_on_404(self, client):
+    def test_returns_none_on_404(self, client, caplog):
         resp = _make_resp({}, status=404)
         http_err = requests.exceptions.HTTPError(response=resp)
         resp.raise_for_status.side_effect = http_err
@@ -167,8 +179,11 @@ class TestGetRelease:
         ):
             result = client.get_release(999)
         assert result is None
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        assert "not fetchable (404)" in record.message
 
-    def test_returns_none_on_http_error(self, client):
+    def test_returns_none_on_http_error(self, client, caplog):
         resp = _make_resp({}, status=500)
         http_err = requests.exceptions.HTTPError(response=MagicMock(status_code=500))
         resp.raise_for_status.side_effect = http_err
@@ -179,12 +194,80 @@ class TestGetRelease:
         ):
             result = client.get_release(1)
         assert result is None
+        assert [r.levelno for r in caplog.records] == [logging.ERROR]
 
     def test_returns_none_on_request_exception(self, client):
         client.session.get.side_effect = requests.exceptions.RequestException("net")
         with patch.object(client, "_respect_rate_limit"):
             result = client.get_release(1)
         assert result is None
+
+
+# ---------------------------------------------------------------------------
+# get_master / get_entity
+# ---------------------------------------------------------------------------
+
+
+class TestGetMaster:
+    def test_returns_master_on_success(self, client):
+        client.session.get.return_value = _make_resp(_release_data())
+        with patch.object(client, "_respect_rate_limit"):
+            master = client.get_master(99)
+        assert master.is_master is True
+        assert master.title == "Test Album"
+        (url,) = client.session.get.call_args.args
+        assert url.endswith("/masters/99")
+        assert client.session.get.call_args.kwargs["timeout"] == 15
+
+    def test_returns_none_on_404(self, client, caplog):
+        resp = _make_resp({}, status=404)
+        resp.raise_for_status.side_effect = requests.exceptions.HTTPError(response=resp)
+        client.session.get.return_value = resp
+        with patch.object(client, "_respect_rate_limit"):
+            assert client.get_master(99) is None
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        assert "not fetchable (404)" in record.message
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            requests.exceptions.HTTPError(response=MagicMock(status_code=500)),
+            requests.exceptions.RequestException("net"),
+        ],
+    )
+    def test_returns_none_on_other_errors(self, client, caplog, error):
+        client.session.get.side_effect = error
+        with patch.object(client, "_respect_rate_limit"):
+            assert client.get_master(99) is None
+        assert [r.levelno for r in caplog.records] == [logging.ERROR]
+
+
+class TestGetEntity:
+    @pytest.mark.parametrize(
+        "is_master, called, not_called",
+        [(True, "get_master", "get_release"), (False, "get_release", "get_master")],
+    )
+    def test_dispatches_by_kind(self, client, is_master, called, not_called):
+        with (
+            patch.object(client, called) as wanted,
+            patch.object(client, not_called) as other,
+        ):
+            result = client.get_entity(7, is_master)
+        wanted.assert_called_once_with(7)
+        other.assert_not_called()
+        assert result is wanted.return_value
+
+
+class TestMatchScoreThreshold:
+    @pytest.mark.parametrize("score, matches", [(70, False), (71, True)])
+    def test_boundary(self, client, score, matches):
+        release = parse_release(
+            _release_data([{"type_": "track", "position": "1", "title": "One"}])
+        )
+        with patch("discogs_client.fuzz.token_sort_ratio", return_value=score):
+            result = client.match_track_to_release(release, "Different")
+        assert result is (release.tracklist[0] if matches else None)
 
 
 # ---------------------------------------------------------------------------
@@ -244,6 +327,22 @@ class TestParseRelease:
         )
         release = parse_release(data)
         assert len(release.tracklist) == 1
+
+    def test_heading_row_titles_later_tracks(self, client):
+        data = _release_data(
+            [
+                {"type_": "track", "position": "1", "title": "Before"},
+                {"type_": "heading", "position": "", "title": "Symphony"},
+                {"type_": "track", "position": "2", "title": "Allegro"},
+                {"position": "3", "title": "Adagio"},
+            ]
+        )
+        release = parse_release(data)
+        assert [(t.title, t.heading) for t in release.tracklist] == [
+            ("Before", None),
+            ("Allegro", "Symphony"),
+            ("Adagio", "Symphony"),
+        ]
 
     def test_handles_no_labels(self, client):
         data = _release_data()

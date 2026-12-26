@@ -8,6 +8,7 @@ from typing import List, Optional, Tuple
 from models import AudioFile
 from sync_results import CommitResult
 from folder_manager.protocols import RenameCoordinator
+from utils import UNICODE_FORM
 
 
 def sanitize_name(name: str) -> str:
@@ -16,7 +17,7 @@ def sanitize_name(name: str) -> str:
         name = name.replace(char, "_")
     name = re.sub(r"[_\s]+", " ", name)
     name = name.strip(". ")
-    return unicodedata.normalize("NFC", name)
+    return unicodedata.normalize(UNICODE_FORM, name)
 
 
 def generate_folder_name(year: int, album_name: str) -> str:
@@ -96,7 +97,9 @@ def rename_folder(
         )
 
     if current.name == new_name:
-        return CommitResult(success=True, message="Folder already has correct name")
+        return CommitResult(
+            success=True, message="Folder already has correct name", unchanged=True
+        )
 
     if dry_run:
         return CommitResult(success=True, message=f"Would rename to: {new_path}")
@@ -118,7 +121,9 @@ def rename_audio_file(
         )
 
     if current.name == new_name:
-        return CommitResult(success=True, message="File already has correct name")
+        return CommitResult(
+            success=True, message="File already has correct name", unchanged=True
+        )
 
     if dry_run:
         return CommitResult(success=True, message=f"Would rename to: {new_name}")

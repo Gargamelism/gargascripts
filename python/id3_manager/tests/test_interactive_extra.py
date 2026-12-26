@@ -92,6 +92,20 @@ class TestShowFileComparisonBranches:
         out = capsys.readouterr().out
         assert "..." in out
 
+    def test_long_proposed_value_is_cut_to_37_plus_ellipsis(self, p, capsys):
+        af = _af()
+        af.proposed_tags.title = "x" * 41
+        p.show_file_comparison(af)
+        out = capsys.readouterr().out
+        assert "x" * 37 + "..." in out
+        assert "x" * 38 not in out
+
+    def test_40_character_value_is_not_cut(self, p, capsys):
+        af = _af()
+        af.proposed_tags.title = "x" * 40
+        p.show_file_comparison(af)
+        assert "x" * 40 in capsys.readouterr().out
+
     def test_no_proposed_shows_unchanged(self, p, capsys):
         af = AudioFile(
             file_path="/path/song.mp3",
@@ -275,10 +289,11 @@ class TestHandleEditTrack:
         with patch("builtins.input", return_value="c"):
             p._handle_edit_track(files)  # should not raise
 
-    def test_invalid_then_cancel(self, p):
-        files = [_af()]
-        with patch("builtins.input", side_effect=["bad", "c"]):
-            p._handle_edit_track(files)
+    @pytest.mark.parametrize("answer", ["bad", "999"])
+    def test_invalid_selection_is_reported_once(self, p, capsys, answer):
+        with patch("builtins.input", side_effect=[answer, "c"]):
+            p._handle_edit_track([_af()])
+        assert capsys.readouterr().out.count("Invalid selection") == 1
 
     def test_selects_and_edits_track(self, p):
         files = [_af("SongA"), _af("SongB")]
@@ -331,11 +346,12 @@ class TestEditCollisionFiles:
             p.edit_collision_files(collision)
         assert af.proposed_tags is not None
 
-    def test_invalid_then_cancel(self, p):
-        files = self._files()
-        collision: CollisionMap = {DiscTrack(1, 1): files}
-        with patch("builtins.input", side_effect=["999", "c"]):
+    @pytest.mark.parametrize("answer", ["bad", "999"])
+    def test_invalid_selection_is_reported_once(self, p, capsys, answer):
+        collision: CollisionMap = {DiscTrack(1, 1): self._files()}
+        with patch("builtins.input", side_effect=[answer, "c"]):
             p.edit_collision_files(collision)
+        assert capsys.readouterr().out.count("Invalid selection") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -394,6 +410,16 @@ class TestHandleEditAlbum:
             p._handle_edit_album(files)
         assert files[0].proposed_tags.year is None
 
+    def test_keys_are_case_sensitive(self, p, capsys):
+        files = [_af()]
+        answers = ["n", "N", "12", "d", "3", "D", "4", "x"]  # no "n" in this menu
+        with patch("builtins.input", side_effect=answers):
+            p._handle_edit_album(files)
+        tags = files[0].proposed_tags
+        assert (tags.track_number, tags.total_tracks) == (1, 12)
+        assert (tags.disc_number, tags.total_discs) == (3, 4)
+        assert capsys.readouterr().out.count("Invalid selection") == 1
+
 
 # ---------------------------------------------------------------------------
 # _edit_track_fields
@@ -438,12 +464,22 @@ class TestEditTrackFields:
             p._edit_track_fields(af)
         assert af.proposed_tags.genre is None
 
-    def test_empty_input_keeps_existing(self, p):
+    def test_empty_input_keeps_existing(self, p, capsys):
         af = _af()
-        af.proposed_tags.title = "Existing"
-        with patch("builtins.input", side_effect=["t", "", "x"]):
+        with patch("builtins.input", side_effect=["t", "", "x"]) as mock_input:
             p._edit_track_fields(af)
-        assert af.proposed_tags.title == "Existing"
+        assert af.proposed_tags.title == "Song"
+        assert mock_input.call_count == 3
+        assert "updated" not in capsys.readouterr().out
+
+    def test_keys_are_case_sensitive(self, p):
+        af = _af()
+        answers = ["n", "2", "N", "12", "d", "3", "D", "4", "x"]
+        with patch("builtins.input", side_effect=answers):
+            p._edit_track_fields(af)
+        tags = af.proposed_tags
+        assert (tags.track_number, tags.total_tracks) == (2, 12)
+        assert (tags.disc_number, tags.total_discs) == (3, 4)
 
     def test_invalid_choice_loops(self, p):
         af = _af()

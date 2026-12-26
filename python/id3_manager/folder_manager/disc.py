@@ -10,6 +10,7 @@ from sync_results import CommitResult
 from folder_manager.naming import generate_disc_folder_name, generate_folder_name
 from folder_manager.protocols import MultiDiscOrganizer, RenameCoordinator
 
+MIN_DISC_FOLDERS = 2  # fewer than this is not a multi-disc album
 
 DISC_PATTERNS = [
     r"(?:cd|disc|disk)\s*(\d+)",
@@ -41,7 +42,7 @@ def detect_multi_disc_structure(folder_path: str) -> List[AlbumFolder]:
         if disc_num is not None:
             disc_folders.append((disc_num, subfolder))
 
-    if len(disc_folders) >= 2:
+    if len(disc_folders) >= MIN_DISC_FOLDERS:
         disc_folders.sort(key=lambda x: x[0])
         return [
             AlbumFolder(
@@ -66,7 +67,9 @@ def infer_disc_info_from_path(file_path: str) -> Optional[Tuple[int, int]]:
         for d in grandparent.iterdir()
         if d.is_dir() and extract_disc_number(DISC_PATTERNS, d.name) is not None
     )
-    return (disc_num, sibling_disc_count) if sibling_disc_count >= 2 else None
+    if sibling_disc_count < MIN_DISC_FOLDERS:
+        return None
+    return disc_num, sibling_disc_count
 
 
 def detect_multi_disc_from_metadata(audio_files: List[AudioFile]) -> int:

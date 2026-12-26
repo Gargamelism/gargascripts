@@ -13,6 +13,8 @@ from . import cue as _cue
 
 logger = logging.getLogger(__name__)
 
+UNNUMBERED_TRACK_SORT_KEY = 999
+
 
 def apply_tag_changes(proc, audio_files: List[AudioFile]) -> None:
     write_failed = False
@@ -108,7 +110,7 @@ def handle_file_renames(proc, audio_files: List[AudioFile]) -> None:
         else:
             commit = proc.folder_manager.rename_audio_file(file_path, new_name)
             if commit.success:
-                if commit.message == "File already has correct name":
+                if commit.unchanged:
                     proc.prompts.print(
                         f"  Skipped (already correct): {Path(file_path).name}"
                     )
@@ -205,7 +207,7 @@ def discover_audio_files(proc, folder_path: str) -> List[AudioFile]:
     audio_files.sort(
         key=lambda af: (
             af.current_tags.disc_number or 0,
-            af.current_tags.track_number or 999,
+            af.current_tags.track_number or UNNUMBERED_TRACK_SORT_KEY,
             Path(af.file_path).name,
         )
     )

@@ -18,6 +18,7 @@ from models import (
     NoACRMatchAction,
     TrackNotInReleaseAction,
 )
+from cue_sheet import MIN_CUE_TRACKS
 from id3_handler import ID3Handler
 
 from . import cue as _cue
@@ -106,7 +107,7 @@ def _process_cue_image(proc: ID3Processor, af: AudioFile) -> bool:
         return True
 
     tracks = _cue.expand_cue_images(folder, [af])
-    if len(tracks) < 2:
+    if len(tracks) < MIN_CUE_TRACKS:
         return False
     if proc.args.rename_only:
         proc.prompts.print(

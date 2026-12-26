@@ -18,6 +18,13 @@ logger = logging.getLogger(__name__)
 GENERAL_ERROR_CODE = 1
 LIMIT_EXCEEDED_CODE = 3003
 ONE_HOUR_IN_SECONDS = 3600
+SUCCESS_CODE = 0
+REQUEST_TIMEOUT_SECONDS = 15
+SEGMENT_SECONDS = 15
+MAX_ATTEMPTS = 4  # one per segment position
+RETRY_DELAY_SECONDS = 2
+MAX_SCORE = 100
+IDENTIFY_PATH = "/v1/identify"
 
 
 class ACRCloudClient:
@@ -41,13 +48,13 @@ class ACRCloudClient:
         self._host = host
         self._access_key = access_key
         self._access_secret = access_secret
-        self._timeout = 15
+        self._timeout = REQUEST_TIMEOUT_SECONDS
         self._audio_handler = audio_handler
 
     def recognize(
         self,
         audio_path: str,
-        duration_seconds: int = 15,
+        duration_seconds: int = SEGMENT_SECONDS,
         attempt: int = 0,
         window: Optional[tuple[float, Optional[float]]] = None,
     ) -> ACRCloudResult | int:
@@ -144,7 +151,7 @@ class ACRCloudClient:
             API response as dictionary
         """
         http_method = "POST"
-        http_uri = "/v1/identify"
+        http_uri = IDENTIFY_PATH
         data_type = "audio"
         signature_version = "1"
         timestamp = str(int(time.time()))
@@ -178,7 +185,9 @@ class ACRCloudClient:
                 "timestamp": (None, timestamp),
             }
             resp = requests.post(
-                f"https://{self._host}/v1/identify", files=files, timeout=self._timeout
+                f"https://{self._host}{IDENTIFY_PATH}",
+                files=files,
+                timeout=self._timeout,
             )
             resp.raise_for_status()
             return resp.json()
@@ -196,7 +205,7 @@ class ACRCloudClient:
         """
         status = data.get("status", {})
         status_code = status.get("code")
-        if status_code != 0:
+        if status_code != SUCCESS_CODE:
             print(f"ACRCloud API error: {status.get('msg')}")
             return status_code
 
@@ -212,13 +221,13 @@ class ACRCloudClient:
             album=best_match.get("album", {}).get("name"),
             release_date=best_match.get("release_date"),
             label=best_match.get("label"),
-            confidence=best_match.get("score", 0) / 100,
+            confidence=best_match.get("score", 0) / MAX_SCORE,
         )
 
     def recognize_with_retry(
         self,
         audio_path: str,
-        max_attempts: int = 4,
+        max_attempts: int = MAX_ATTEMPTS,
         window: Optional[tuple[float, Optional[float]]] = None,
     ) -> Optional[ACRCloudResult]:
         """
@@ -250,14 +259,14 @@ class ACRCloudClient:
                     logger.warning(
                         f"Request timeout, retrying ({attempt + 2}/{max_attempts})..."
                     )
-                    time.sleep(2)
+                    time.sleep(RETRY_DELAY_SECONDS)
                 else:
                     logger.error("ACRCloud request timed out after retries")
 
             except requests.exceptions.RequestException as e:
                 if attempt < max_attempts - 1:
                     logger.warning(f"Request error, retrying: {e}")
-                    time.sleep(2)
+                    time.sleep(RETRY_DELAY_SECONDS)
                 else:
                     logger.error(f"ACRCloud request failed after retries: {e}")
 

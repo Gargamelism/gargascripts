@@ -16,6 +16,12 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from sync_results import RcloneResult
+from utils import UNICODE_FORM
+
+DEFAULT_REMOTE = "onedrive:"
+DEFAULT_RCLONE_PATH = "/opt/homebrew/bin/rclone"
+DEFAULT_TIMEOUT_SECONDS = 120
+SYNC_TIMEOUT_MULTIPLIER = 5  # a folder sync may upload a whole album
 
 
 def _default_log(msg: str) -> None:
@@ -28,16 +34,14 @@ class OneDriveSync:
     def __init__(
         self,
         local_root: Path,
-        remote: str = "onedrive:",
+        remote: str = DEFAULT_REMOTE,
         rclone_path: Optional[str] = None,
-        timeout: int = 120,
+        timeout: int = DEFAULT_TIMEOUT_SECONDS,
         log: Callable[[str], None] = _default_log,
     ):
         self.local_root = local_root.resolve(strict=True)
         self.remote = remote if remote.endswith(":") else f"{remote}:"
-        self.rclone_path = (
-            rclone_path or shutil.which("rclone") or "/opt/homebrew/bin/rclone"
-        )
+        self.rclone_path = rclone_path or shutil.which("rclone") or DEFAULT_RCLONE_PATH
         self.timeout = timeout
         self.log = log
 
@@ -50,7 +54,7 @@ class OneDriveSync:
 
     def _to_remote(self, local_path: Path) -> str:
         rel = local_path.resolve().relative_to(self.local_root)
-        normalized = unicodedata.normalize("NFC", rel.as_posix())
+        normalized = unicodedata.normalize(UNICODE_FORM, rel.as_posix())
         return f"{self.remote}{normalized}"
 
     def sync_folder(
@@ -77,7 +81,9 @@ class OneDriveSync:
         prefix = "[onedrive dry-run]" if dry_run else "[onedrive]"
         self.log(f"    {prefix} sync {local_folder} -> {remote_dst}")
 
-        effective_timeout = timeout if timeout is not None else self.timeout * 5
+        effective_timeout = (
+            timeout if timeout is not None else self.timeout * SYNC_TIMEOUT_MULTIPLIER
+        )
 
         try:
             result = subprocess.run(

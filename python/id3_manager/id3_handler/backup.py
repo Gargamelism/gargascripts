@@ -13,7 +13,6 @@ class SafeWriter:
         self, handler, file_path: str, metadata, preserve_existing: bool = True
     ) -> bool:
         path = Path(file_path)
-        ext = path.suffix.lower()
 
         try:
             handler.read_tags(file_path)
@@ -32,11 +31,10 @@ class SafeWriter:
                 existing = handler.read_tags(file_path)
                 metadata = existing.merge_with(metadata)
 
-            fmt = ext[1:]
-            write_fn = getattr(handler, f"_write_{fmt}_tags", None)
-            if write_fn is None:
+            tag_handler = handler.tag_handler_for(file_path)
+            if tag_handler is None:
                 return False
-            ok = write_fn(file_path, metadata)
+            ok = tag_handler.write_tags(file_path, metadata)
 
             if not ok:
                 try:

@@ -6,7 +6,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from cue_sheet import CueEditor, find_images, parse_cue, track_metadata, write_cue
+from cue_sheet import (
+    CUE_EXTENSION,
+    CueEditor,
+    find_images,
+    parse_cue,
+    track_metadata,
+    write_cue,
+)
 from folder_manager.naming import album_prefix
 from models import AudioFile, AudioFormat, CueImage, TrackMetadata
 
@@ -122,7 +129,8 @@ def _rename_pair(proc, image: CueImage, flac_path: str, album: TrackMetadata) ->
     prefix = album_prefix(album)
     if not prefix:
         return
-    new_flac, new_cue = f"{prefix}.flac", f"{prefix}.cue"
+    new_flac = f"{prefix}{AudioFormat.FLAC.extension}"
+    new_cue = f"{prefix}{CUE_EXTENSION}"
     old_flac, old_cue = Path(flac_path), Path(sheet.path)
     renames = [
         (str(old), new)

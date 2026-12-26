@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from folder_manager import FolderManager
-from main import ID3Processor, main
+from main import main
 from models import (
     AudioFile,
     TrackMetadata,
@@ -25,7 +25,9 @@ from models import (
     NoDiscogsMatchAction,
     TrackNotInReleaseAction,
 )
+from processor.matching import _track_position
 from sync_results import CommitResult, RcloneResult
+from tests.helpers import make_processor
 
 
 # ---------------------------------------------------------------------------
@@ -60,16 +62,6 @@ def args():
 
 
 @pytest.fixture
-def config():
-    return {
-        "acrcloud_host": "test.host",
-        "acrcloud_access_key": "k",
-        "acrcloud_access_secret": "s",
-        "discogs_user_token": "tok",
-    }
-
-
-@pytest.fixture
 def prompts():
     p = Mock()
     p.print = Mock()
@@ -92,10 +84,6 @@ def prompts():
     p.edit_collision_files = Mock()
     p.confirm_force_override = Mock(return_value=True)
     return p
-
-
-def _proc(config, args, prompts):
-    return ID3Processor(config, args, prompts)
 
 
 def _af(
@@ -141,8 +129,8 @@ def _proposed(af, track=None, disc=None, title=None):
 class TestDetectTrackCollisions:
     """Collision = two files propose the same (disc, track) number."""
 
-    def test_no_collisions_unique_tracks(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_collisions_unique_tracks(self, args, prompts):
+        p = make_processor(args, prompts)
         files = [
             _af(track=1),
             _af(track=2, path="/f/b.mp3"),
@@ -150,8 +138,8 @@ class TestDetectTrackCollisions:
         ]
         assert p._detect_track_collisions(files) == {}
 
-    def test_detects_two_files_same_disc_track(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_detects_two_files_same_disc_track(self, args, prompts):
+        p = make_processor(args, prompts)
         a = _af(track=1, disc=1, path="/f/a.mp3")
         b = _af(track=1, disc=1, path="/f/b.mp3")
         collisions = p._detect_track_collisions([a, b])
@@ -160,8 +148,8 @@ class TestDetectTrackCollisions:
         assert key in collisions
         assert set(collisions[key]) == {a, b}
 
-    def test_collision_uses_proposed_tags_over_current(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_collision_uses_proposed_tags_over_current(self, args, prompts):
+        p = make_processor(args, prompts)
         # current_tags differ, but proposed_tags collide
         a = _af(track=5, disc=1, path="/f/a.mp3")
         b = _af(track=6, disc=1, path="/f/b.mp3")
@@ -170,14 +158,14 @@ class TestDetectTrackCollisions:
         collisions = p._detect_track_collisions([a, b])
         assert DiscTrack(disc=1, track=3) in collisions
 
-    def test_no_collision_different_discs(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_collision_different_discs(self, args, prompts):
+        p = make_processor(args, prompts)
         a = _af(track=1, disc=1, path="/f/a.mp3")
         b = _af(track=1, disc=2, path="/f/b.mp3")
         assert p._detect_track_collisions([a, b]) == {}
 
-    def test_files_without_track_number_excluded(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_files_without_track_number_excluded(self, args, prompts):
+        p = make_processor(args, prompts)
         a = AudioFile(
             file_path="/f/a.mp3",
             format="mp3",
@@ -190,8 +178,8 @@ class TestDetectTrackCollisions:
         )
         assert p._detect_track_collisions([a, b]) == {}
 
-    def test_null_disc_treated_as_disc_1(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_null_disc_treated_as_disc_1(self, args, prompts):
+        p = make_processor(args, prompts)
         a = AudioFile(
             file_path="/f/a.mp3",
             format="mp3",
@@ -205,17 +193,15 @@ class TestDetectTrackCollisions:
         collisions = p._detect_track_collisions([a, b])
         assert DiscTrack(disc=1, track=1) in collisions
 
-    def test_three_way_collision(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_three_way_collision(self, args, prompts):
+        p = make_processor(args, prompts)
         files = [_af(track=2, path=f"/f/{i}.mp3") for i in range(3)]
         collisions = p._detect_track_collisions(files)
         key = DiscTrack(disc=1, track=2)
         assert len(collisions[key]) == 3
 
-    def test_partial_collision_only_colliding_group_returned(
-        self, config, args, prompts
-    ):
-        p = _proc(config, args, prompts)
+    def test_partial_collision_only_colliding_group_returned(self, args, prompts):
+        p = make_processor(args, prompts)
         a = _af(track=1, path="/f/a.mp3")
         b = _af(track=1, path="/f/b.mp3")  # collides with a
         c = _af(track=2, path="/f/c.mp3")  # unique
@@ -245,8 +231,8 @@ class TestProcessFilesCollisionFlow:
             total_discs=1,
         )
 
-    def test_collision_skip_clears_proposed_tags(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_collision_skip_clears_proposed_tags(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=None)
         p.folder_manager.should_rename_file = Mock(return_value=False)
@@ -268,8 +254,8 @@ class TestProcessFilesCollisionFlow:
         assert b.proposed_tags is None
         assert p.stats.files_skipped == 2
 
-    def test_collision_apply_keeps_proposed_tags(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_collision_apply_keeps_proposed_tags(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=None)
         p.folder_manager.should_rename_file = Mock(return_value=False)
@@ -292,8 +278,8 @@ class TestProcessFilesCollisionFlow:
 
         assert p.id3_handler.write_tags.call_count == 2
 
-    def test_collision_edit_re_checks_collisions(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_collision_edit_re_checks_collisions(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=None)
         p.folder_manager.should_rename_file = Mock(return_value=False)
@@ -321,8 +307,8 @@ class TestProcessFilesCollisionFlow:
 
         assert prompts.edit_collision_files.call_count == 1
 
-    def test_collision_quit_exits(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_collision_quit_exits(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=None)
 
@@ -345,8 +331,8 @@ class TestProcessFilesCollisionFlow:
 
 
 class TestProcessFilesConfirmation:
-    def test_apply_calls_write_tags(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_apply_calls_write_tags(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=None)
         p.folder_manager.should_rename_file = Mock(return_value=False)
@@ -362,8 +348,8 @@ class TestProcessFilesConfirmation:
 
         p.id3_handler.write_tags.assert_called_once()
 
-    def test_quit_exits(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_quit_exits(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=None)
 
@@ -374,8 +360,8 @@ class TestProcessFilesConfirmation:
         with pytest.raises(SystemExit):
             p._process_files([a])
 
-    def test_skip_increments_skipped(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_skip_increments_skipped(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=None)
         p.folder_manager.should_rename_file = Mock(return_value=False)
@@ -388,10 +374,8 @@ class TestProcessFilesConfirmation:
 
         assert p.stats.files_skipped == 1
 
-    def test_review_includes_all_files_and_applies_only_changed(
-        self, config, args, prompts
-    ):
-        p = _proc(config, args, prompts)
+    def test_review_includes_all_files_and_applies_only_changed(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=None)
         p.folder_manager.should_rename_file = Mock(return_value=False)
@@ -416,14 +400,14 @@ class TestProcessFilesConfirmation:
 
 
 class TestProcessSingleFile:
-    def test_unsupported_format_prints_and_returns(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_unsupported_format_prints_and_returns(self, args, prompts):
+        p = make_processor(args, prompts)
         with patch("main.ID3Handler.is_supported", return_value=False):
             p._process_single_file("/f/file.xyz")
         prompts.print.assert_not_called()  # logger used, not prompts.print
 
-    def test_has_changes_apply_writes_tags(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_has_changes_apply_writes_tags(self, args, prompts):
+        p = make_processor(args, prompts)
         p.id3_handler = Mock()
         p.id3_handler.read_tags = Mock(return_value=TrackMetadata())
         p.id3_handler.write_tags = Mock(return_value=True)
@@ -452,8 +436,8 @@ class TestProcessSingleFile:
 
         p.id3_handler.write_tags.assert_called_once()
 
-    def test_has_changes_quit_exits(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_has_changes_quit_exits(self, args, prompts):
+        p = make_processor(args, prompts)
         p.id3_handler = Mock()
         p.id3_handler.read_tags = Mock(return_value=TrackMetadata())
 
@@ -474,8 +458,8 @@ class TestProcessSingleFile:
             with pytest.raises(SystemExit):
                 p._process_single_file("/f/song.mp3")
 
-    def test_no_changes_but_needs_rename(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_changes_but_needs_rename(self, args, prompts):
+        p = make_processor(args, prompts)
         p.id3_handler = Mock()
         p.id3_handler.read_tags = Mock(
             return_value=TrackMetadata(title="T", artist="A", album="B", track_number=1)
@@ -503,34 +487,34 @@ class TestProcessSingleFile:
 
 
 class TestProcess:
-    def test_single_file_dispatches(self, config, args, prompts, tmp_path):
+    def test_single_file_dispatches(self, args, prompts, tmp_path):
         f = tmp_path / "song.mp3"
         f.touch()
         args.path = str(f)
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
 
         with patch.object(p, "_process_single_file") as mock_sf:
             p.process(str(f))
 
         mock_sf.assert_called_once_with(str(f))
 
-    def test_directory_dispatches_to_folder(self, config, args, prompts, tmp_path):
-        p = _proc(config, args, prompts)
+    def test_directory_dispatches_to_folder(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
         with patch.object(p, "_process_folder") as mock_folder:
             p.process(str(tmp_path))
 
         mock_folder.assert_called_once_with(str(tmp_path))
 
-    def test_recursive_directory_dispatches(self, config, args, prompts, tmp_path):
+    def test_recursive_directory_dispatches(self, args, prompts, tmp_path):
         args.recursive = True
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         with patch.object(p, "_process_recursive") as mock_rec:
             p.process(str(tmp_path))
 
         mock_rec.assert_called_once_with(str(tmp_path))
 
-    def test_nonexistent_path_exits(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_nonexistent_path_exits(self, args, prompts):
+        p = make_processor(args, prompts)
         with pytest.raises(SystemExit):
             p.process("/nonexistent/path/xyz")
 
@@ -541,13 +525,13 @@ class TestProcess:
 
 
 class TestProcessFolderMultiDisc:
-    def test_multi_disc_processes_each_disc(self, config, args, prompts, tmp_path):
+    def test_multi_disc_processes_each_disc(self, args, prompts, tmp_path):
         disc1 = tmp_path / "CD1"
         disc2 = tmp_path / "CD2"
         disc1.mkdir()
         disc2.mkdir()
 
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.onedrive_sync = None
         p.folder_manager.detect_multi_disc_structure = Mock(
@@ -583,8 +567,8 @@ class TestProcessFolderMultiDisc:
 
         assert mock_disc.call_count == 2
 
-    def test_empty_folder_prints_message(self, config, args, prompts, tmp_path):
-        p = _proc(config, args, prompts)
+    def test_empty_folder_prints_message(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.detect_multi_disc_structure = Mock(
             return_value=[
@@ -603,6 +587,59 @@ class TestProcessFolderMultiDisc:
         msg = prompts.print.call_args[0][0]
         assert "No audio files" in msg
 
+    # "Disc 1" rather than "cd1", which is already "CD1" on a case-insensitive disk
+    def _run_with_disc_folders(self, p, album, files=True):
+        """Process an album with Disc 1 and Disc 2; return (discovered, processed) paths."""
+        for name in ("Disc 1", "Disc 2"):
+            (album / name).mkdir()
+        discovered = []
+
+        def fake_discover(folder_path):
+            discovered.append(folder_path)
+            has_audio = folder_path != str(album) and files
+            return [_af(path=f"{folder_path}/s.mp3")] if has_audio else []
+
+        with (
+            patch.object(p, "_discover_audio_files", side_effect=fake_discover),
+            patch.object(p, "_process_disc") as process_disc,
+        ):
+            p._process_folder_lookups(str(album), [])
+        return discovered, [c.args[0].folder_path for c in process_disc.call_args_list]
+
+    def test_renamed_disc_folders_are_processed_at_new_paths(
+        self, args, prompts, tmp_path
+    ):
+        p = make_processor(args, prompts)
+        discovered, processed = self._run_with_disc_folders(p, tmp_path)
+        new_paths = [str(tmp_path / "CD1"), str(tmp_path / "CD2")]
+        assert discovered == processed == new_paths
+        assert sorted(d.name for d in tmp_path.iterdir()) == ["CD1", "CD2"]
+
+    def test_dry_run_keeps_old_disc_paths(self, args, prompts, tmp_path):
+        args.dry_run = True
+        p = make_processor(args, prompts)
+        discovered, processed = self._run_with_disc_folders(p, tmp_path)
+        old_paths = [str(tmp_path / "Disc 1"), str(tmp_path / "Disc 2")]
+        assert discovered == processed == old_paths
+        assert sorted(d.name for d in tmp_path.iterdir()) == ["Disc 1", "Disc 2"]
+
+    def test_failed_disc_rename_uses_old_path(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
+        with patch.object(
+            p.folder_manager,
+            "normalize_disc_folder_name",
+            return_value=CommitResult(False, "denied"),
+        ):
+            _, processed = self._run_with_disc_folders(p, tmp_path)
+        assert processed == [str(tmp_path / "Disc 1"), str(tmp_path / "Disc 2")]
+        assert p.stats.errors == []
+
+    def test_disc_folder_without_audio_is_skipped(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
+        discovered, processed = self._run_with_disc_folders(p, tmp_path, files=False)
+        assert len(discovered) == 2
+        assert processed == []
+
 
 # ---------------------------------------------------------------------------
 # _process_disc
@@ -610,8 +647,8 @@ class TestProcessFolderMultiDisc:
 
 
 class TestProcessDisc:
-    def test_sets_disc_number_for_files_missing_it(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_sets_disc_number_for_files_missing_it(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
 
         disc_folder = AlbumFolder(
@@ -636,9 +673,9 @@ class TestProcessDisc:
 
 
 class TestProcessSingleFileObjNoACR:
-    def test_returns_folder_release_when_no_acr_result(self, config, args, prompts):
+    def test_returns_folder_release_when_no_acr_result(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.acr_client = Mock()
         p.acr_client.recognize_with_retry = Mock(return_value=None)
         p.discogs_client = None
@@ -652,9 +689,9 @@ class TestProcessSingleFileObjNoACR:
         assert result is cached
         assert p.stats.files_skipped == 1
 
-    def test_handle_no_acr_manual_sets_proposed(self, config, args, prompts):
+    def test_handle_no_acr_manual_sets_proposed(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.acr_client = Mock()
         p.acr_client.recognize_with_retry = Mock(return_value=None)
         p.discogs_client = None
@@ -668,9 +705,9 @@ class TestProcessSingleFileObjNoACR:
 
         assert af.proposed_tags is manual
 
-    def test_handle_no_acr_existing_with_artist(self, config, args, prompts):
+    def test_handle_no_acr_existing_with_artist(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.acr_client = Mock()
         p.acr_client.recognize_with_retry = Mock(return_value=None)
         p.discogs_client = None
@@ -689,12 +726,10 @@ class TestProcessSingleFileObjNoACR:
 
     @pytest.mark.parametrize("skip_acr", [False, True])
     @pytest.mark.parametrize("auto_yes", [False, True])
-    def test_existing_tags_without_artist(
-        self, config, args, prompts, skip_acr, auto_yes
-    ):
+    def test_existing_tags_without_artist(self, args, prompts, skip_acr, auto_yes):
         """The artist is asked for, except under --yes; without one the file is skipped."""
         args.skip_acr = skip_acr
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.acr_client = None if skip_acr else Mock()
         if p.acr_client:
             p.acr_client.recognize_with_retry.return_value = None
@@ -713,9 +748,9 @@ class TestProcessSingleFileObjNoACR:
         assert prompts.get_modified_search_query.called is not auto_yes
         assert p.stats.files_skipped == 1
 
-    def test_handle_no_acr_quit_exits(self, config, args, prompts):
+    def test_handle_no_acr_quit_exits(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.acr_client = Mock()
         p.acr_client.recognize_with_retry = Mock(return_value=None)
 
@@ -724,9 +759,9 @@ class TestProcessSingleFileObjNoACR:
         with pytest.raises(SystemExit):
             p._process_single_file_obj(_af(track=None))  # incomplete tags
 
-    def test_acr_only_mode_sets_basic_tags(self, config, args, prompts):
+    def test_acr_only_mode_sets_basic_tags(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.discogs_client = None
 
         acr = Mock(title="Song", artists=["Artist"], album="Album", confidence=0.9)
@@ -760,9 +795,9 @@ class TestProcessSingleFileObjCachedRelease:
             total_discs=1,
         )
 
-    def test_uses_cached_release_when_track_matches(self, config, args, prompts):
+    def test_uses_cached_release_when_track_matches(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()  # fixture sets skip_discogs=True so must override
         release = self._make_release()
         acr = self._make_acr()
@@ -777,11 +812,9 @@ class TestProcessSingleFileObjCachedRelease:
         mock_m.assert_called_once()
         assert result is release
 
-    def test_no_match_in_cached_release_handle_not_in_release(
-        self, config, args, prompts
-    ):
+    def test_no_match_in_cached_release_handle_not_in_release(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         release = self._make_release()
         acr = self._make_acr()
@@ -798,9 +831,9 @@ class TestProcessSingleFileObjCachedRelease:
         assert p.stats.files_skipped == 1
         assert result is release
 
-    def test_no_match_in_cached_release_search_new(self, config, args, prompts):
+    def test_no_match_in_cached_release_search_new(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         release = self._make_release()
         new_release = self._make_release("New Album")
@@ -824,9 +857,9 @@ class TestProcessSingleFileObjCachedRelease:
 
         assert result is new_release
 
-    def test_no_match_in_cached_release_manual_entry(self, config, args, prompts):
+    def test_no_match_in_cached_release_manual_entry(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         release = self._make_release()
         acr = self._make_acr()
@@ -850,11 +883,9 @@ class TestProcessSingleFileObjCachedRelease:
         assert af.proposed_tags is manual_tags
         assert result is release
 
-    def test_no_match_in_cached_release_manual_entry_cancelled(
-        self, config, args, prompts
-    ):
+    def test_no_match_in_cached_release_manual_entry_cancelled(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         release = self._make_release()
         acr = self._make_acr()
@@ -875,9 +906,9 @@ class TestProcessSingleFileObjCachedRelease:
         assert af in p.stats.skipped_files
         assert result is release
 
-    def test_no_match_in_cached_release_quit_exits(self, config, args, prompts):
+    def test_no_match_in_cached_release_quit_exits(self, args, prompts):
         args.skip_acr = False
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         release = self._make_release()
         acr = self._make_acr()
@@ -899,15 +930,15 @@ class TestProcessSingleFileObjCachedRelease:
 
 
 class TestSearchAndMatchDiscogsEarlyExit:
-    def test_no_artist_returns_none(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_artist_returns_none(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         acr = Mock(title="Song", artists=[], album="Album")
         result = p._search_and_match_discogs(_af(), acr)
         assert result is None
 
-    def test_no_releases_skip_increments_skipped(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_releases_skip_increments_skipped(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
         prompts.handle_no_discogs_match.return_value = NoDiscogsMatchAction.SKIP
@@ -916,8 +947,8 @@ class TestSearchAndMatchDiscogsEarlyExit:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_no_releases_acr_only_sets_proposed(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_releases_acr_only_sets_proposed(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
         prompts.handle_no_discogs_match.return_value = NoDiscogsMatchAction.ACR_ONLY
@@ -930,8 +961,8 @@ class TestSearchAndMatchDiscogsEarlyExit:
         assert af.proposed_tags is not None
         assert af.proposed_tags.title == "Song"
 
-    def test_manual_url_release_not_found_skips(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_manual_url_release_not_found_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
         p.discogs_client.get_entity = Mock(return_value=None)
@@ -942,8 +973,8 @@ class TestSearchAndMatchDiscogsEarlyExit:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_no_releases_quit_exits(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_releases_quit_exits(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
         prompts.handle_no_discogs_match.return_value = NoDiscogsMatchAction.QUIT
@@ -951,8 +982,8 @@ class TestSearchAndMatchDiscogsEarlyExit:
         with pytest.raises(SystemExit):
             p._search_and_match_discogs(_af(), acr)
 
-    def test_no_releases_manual_sets_proposed(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_releases_manual_sets_proposed(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
         manual = TrackMetadata(title="M", artist="A", album="B", track_number=1)
@@ -981,8 +1012,8 @@ class TestSearchAndMatchDiscogsManualUrl:
             total_discs=1,
         )
 
-    def test_manual_url_in_candidate_selection(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_manual_url_in_candidate_selection(self, args, prompts):
+        p = make_processor(args, prompts)
         release = self._make_release()
         track = release.tracklist[0]
 
@@ -999,8 +1030,8 @@ class TestSearchAndMatchDiscogsManualUrl:
         result = p._search_and_match_discogs(af, acr)
         assert result is release
 
-    def test_manual_url_no_id_skips(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_manual_url_no_id_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         release = self._make_release()
         track = release.tracklist[0]
 
@@ -1016,8 +1047,8 @@ class TestSearchAndMatchDiscogsManualUrl:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_candidate_selection_none_skips(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_candidate_selection_none_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         release = self._make_release()
         track = release.tracklist[0]
 
@@ -1040,10 +1071,10 @@ class TestSearchAndMatchDiscogsManualUrl:
 
 class TestMatchTrackFromCachedReleaseForce:
     def test_force_override_declined_returns_true_no_proposed_change(
-        self, config, args, prompts
+        self, args, prompts
     ):
         args.force = True
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
 
         complete_tags = TrackMetadata(
             title="T",
@@ -1081,8 +1112,8 @@ class TestMatchTrackFromCachedReleaseForce:
 
 
 class TestApplyTagChangesRuntimeError:
-    def test_runtime_error_stops_processing_records_error(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_runtime_error_stops_processing_records_error(self, args, prompts):
+        p = make_processor(args, prompts)
         p.id3_handler = Mock()
         p.id3_handler.write_tags = Mock(side_effect=RuntimeError("write backup failed"))
         p.folder_manager = Mock()
@@ -1106,14 +1137,14 @@ class TestApplyTagChangesRuntimeError:
 
 
 class TestPushTagWritesToOneDrive:
-    def test_skips_when_no_onedrive_sync(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_skips_when_no_onedrive_sync(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.onedrive_sync = None
         p._push_tag_writes_to_onedrive([_af()])  # should not raise
 
-    def test_queues_folder_when_sync_enabled(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_queues_folder_when_sync_enabled(self, args, prompts):
+        p = make_processor(args, prompts)
         sync = Mock()
         p.folder_manager = FolderManager(onedrive_sync=sync)
 
@@ -1121,8 +1152,8 @@ class TestPushTagWritesToOneDrive:
 
         assert p.folder_manager.pending_sync == [Path("/f").resolve()]
 
-    def test_prints_nothing_immediately(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_prints_nothing_immediately(self, args, prompts):
+        p = make_processor(args, prompts)
         sync = Mock()
         p.folder_manager = FolderManager(onedrive_sync=sync)
 
@@ -1137,8 +1168,8 @@ class TestPushTagWritesToOneDrive:
 
 
 class TestBackfillDiscInfo:
-    def test_fills_disc_info_from_path(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_fills_disc_info_from_path(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=(2, 3))
 
@@ -1149,8 +1180,8 @@ class TestBackfillDiscInfo:
         assert af.proposed_tags.disc_number == 2
         assert af.proposed_tags.total_discs == 3
 
-    def test_skips_files_with_complete_disc_info(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_skips_files_with_complete_disc_info(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.infer_disc_info_from_path = Mock(return_value=(2, 3))
 
@@ -1166,8 +1197,8 @@ class TestBackfillDiscInfo:
 
 
 class TestHandleFileRenames:
-    def test_generate_filename_none_skips(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_generate_filename_none_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.should_rename_file = Mock(return_value=True)
         p.folder_manager.generate_filename = Mock(return_value=None)
@@ -1176,8 +1207,8 @@ class TestHandleFileRenames:
 
         prompts.confirm_file_renames.assert_not_called()
 
-    def test_confirm_false_skips_rename(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_confirm_false_skips_rename(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.should_rename_file = Mock(return_value=True)
         p.folder_manager.generate_filename = Mock(return_value="new.mp3")
@@ -1187,9 +1218,9 @@ class TestHandleFileRenames:
 
         p.folder_manager.rename_audio_file.assert_not_called()
 
-    def test_dry_run_prints_without_renaming(self, config, args, prompts):
+    def test_dry_run_prints_without_renaming(self, args, prompts):
         args.dry_run = True
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.should_rename_file = Mock(return_value=True)
         p.folder_manager.generate_filename = Mock(return_value="new.mp3")
@@ -1201,8 +1232,8 @@ class TestHandleFileRenames:
         prompts.print.assert_called()
         assert "DRY RUN" in prompts.print.call_args[0][0]
 
-    def test_failed_rename_records_error(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_failed_rename_records_error(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.should_rename_file = Mock(return_value=True)
         p.folder_manager.generate_filename = Mock(return_value="new.mp3")
@@ -1216,13 +1247,13 @@ class TestHandleFileRenames:
         assert len(p.stats.errors) == 1
         assert "permission denied" in p.stats.errors[0]
 
-    def test_already_correct_name_message(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_already_correct_name_message(self, args, prompts):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.should_rename_file = Mock(return_value=True)
         p.folder_manager.generate_filename = Mock(return_value="new.mp3")
         p.folder_manager.rename_audio_file = Mock(
-            return_value=CommitResult(True, "File already has correct name")
+            return_value=CommitResult(True, "any text", unchanged=True)
         )
         prompts.confirm_file_renames.return_value = True
 
@@ -1237,8 +1268,8 @@ class TestHandleFileRenames:
 
 
 class TestHandleFolderRename:
-    def test_skips_when_already_properly_named(self, config, args, prompts, tmp_path):
-        p = _proc(config, args, prompts)
+    def test_skips_when_already_properly_named(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.is_folder_properly_named = Mock(return_value=True)
         p.folder_manager.get_album_info_from_files = Mock(return_value=(None, None))
@@ -1247,8 +1278,8 @@ class TestHandleFolderRename:
 
         prompts.confirm_folder_rename.assert_not_called()
 
-    def test_skips_when_no_year_or_album(self, config, args, prompts, tmp_path):
-        p = _proc(config, args, prompts)
+    def test_skips_when_no_year_or_album(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.is_folder_properly_named = Mock(return_value=False)
         p.folder_manager.get_album_info_from_files = Mock(return_value=(None, None))
@@ -1257,8 +1288,8 @@ class TestHandleFolderRename:
 
         prompts.confirm_folder_rename.assert_not_called()
 
-    def test_single_disc_rename_confirmed(self, config, args, prompts, tmp_path):
-        p = _proc(config, args, prompts)
+    def test_single_disc_rename_confirmed(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.is_folder_properly_named = Mock(return_value=False)
         p.folder_manager.get_album_info_from_files = Mock(return_value=(2020, "Album"))
@@ -1272,9 +1303,9 @@ class TestHandleFolderRename:
         p.folder_manager.rename_folder.assert_called_once()
         assert p.stats.folders_renamed == 1
 
-    def test_single_disc_rename_dry_run(self, config, args, prompts, tmp_path):
+    def test_single_disc_rename_dry_run(self, args, prompts, tmp_path):
         args.dry_run = True
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.is_folder_properly_named = Mock(return_value=False)
         p.folder_manager.get_album_info_from_files = Mock(return_value=(2020, "Album"))
@@ -1288,8 +1319,8 @@ class TestHandleFolderRename:
         prompts.print.assert_called()
         assert "DRY RUN" in prompts.print.call_args[0][0]
 
-    def test_multi_disc_rename_confirmed(self, config, args, prompts, tmp_path):
-        p = _proc(config, args, prompts)
+    def test_multi_disc_rename_confirmed(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.is_folder_properly_named = Mock(return_value=False)
         p.folder_manager.get_album_info_from_files = Mock(return_value=(2020, "Album"))
@@ -1305,8 +1336,8 @@ class TestHandleFolderRename:
         p.folder_manager.reorganize_multi_disc_album.assert_called_once()
         assert p.stats.folders_renamed == 1
 
-    def test_folder_rename_failure_records_error(self, config, args, prompts, tmp_path):
-        p = _proc(config, args, prompts)
+    def test_folder_rename_failure_records_error(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
         p.folder_manager = Mock()
         p.folder_manager.is_folder_properly_named = Mock(return_value=False)
         p.folder_manager.get_album_info_from_files = Mock(return_value=(2020, "Album"))
@@ -1329,8 +1360,8 @@ class TestHandleFolderRename:
 
 
 class TestDiscoverAudioFilesMalformed:
-    def test_malformed_file_tracked_and_skipped(self, config, args, prompts, tmp_path):
-        p = _proc(config, args, prompts)
+    def test_malformed_file_tracked_and_skipped(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
         f = tmp_path / "bad.mp3"
         f.touch()
 
@@ -1352,15 +1383,30 @@ class TestDiscoverAudioFilesMalformed:
 # ---------------------------------------------------------------------------
 
 
+class TestDiscoverAudioFilesOrder:
+    def test_unnumbered_file_sorts_after_track_998(self, args, prompts, tmp_path):
+        p = make_processor(args, prompts)
+        numbers = {"a.mp3": None, "b.mp3": 998, "c.mp3": 1}
+        for name in numbers:
+            (tmp_path / name).touch()
+        with patch.object(
+            p.id3_handler,
+            "read_tags",
+            side_effect=lambda f: TrackMetadata(track_number=numbers[Path(f).name]),
+        ):
+            files = p._discover_audio_files(str(tmp_path))
+        assert [Path(af.file_path).name for af in files] == ["c.mp3", "b.mp3", "a.mp3"]
+
+
 class TestProcessRecursive:
-    def test_finds_and_processes_subfolders(self, config, args, prompts, tmp_path):
+    def test_finds_and_processes_subfolders(self, args, prompts, tmp_path):
         sub = tmp_path / "album"
         sub.mkdir()
         (sub / "song.mp3").touch()
 
         args.recursive = True
 
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         processed = []
 
         with (
@@ -1371,12 +1417,12 @@ class TestProcessRecursive:
 
         assert str(sub) in processed
 
-    def test_skips_root_unless_include_root(self, config, args, prompts, tmp_path):
+    def test_skips_root_unless_include_root(self, args, prompts, tmp_path):
         (tmp_path / "song.mp3").touch()
         args.recursive = True
         args.include_root = False
 
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         processed = []
 
         with (
@@ -1394,14 +1440,14 @@ class TestProcessRecursive:
 
 
 class TestFilterFoldersFromStartParentFallback:
-    def test_start_at_parent_of_subfolder(self, config, args, prompts, tmp_path):
+    def test_start_at_parent_of_subfolder(self, args, prompts, tmp_path):
         """When start_at is a parent directory of folders in the list, start from first match."""
         sub_a = tmp_path / "group_a" / "album1"
         sub_b = tmp_path / "group_a" / "album2"
         sub_a.mkdir(parents=True)
         sub_b.mkdir(parents=True)
 
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         folders = [str(sub_a), str(sub_b)]
         start_at = tmp_path / "group_a"
 
@@ -1583,7 +1629,7 @@ class TestMainFunction:
         ):
             MockProc.return_value.process = Mock()
 
-            def capture_init(config, a, prompts, **kwargs):
+            def capture_init(a, prompts, **kwargs):
                 captured_args.append(a)
                 return Mock(process=Mock())
 
@@ -1606,7 +1652,7 @@ class TestMainFunction:
         ):
             MockProc.return_value.process = Mock()
 
-            def capture_init(config, a, prompts, **kwargs):
+            def capture_init(a, prompts, **kwargs):
                 captured_args.append(a)
                 return Mock(process=Mock())
 
@@ -1648,7 +1694,7 @@ class TestMainFunction:
         ):
             MockProc.return_value.process = Mock()
 
-            def capture_init(config, a, prompts, **kwargs):
+            def capture_init(a, prompts, **kwargs):
                 captured_args.append(a)
                 return Mock(process=Mock())
 
@@ -1657,6 +1703,21 @@ class TestMainFunction:
 
         assert captured_args[0].mirror_onedrive is True
         assert captured_args[0].onedrive_root == str(onedrive_root)
+
+    def test_mirror_onedrive_reaches_the_folder_manager(self, tmp_path):
+        argv = ["main.py", str(tmp_path), "--mirror-onedrive"]
+        argv += ["--onedrive-root", str(tmp_path), "--skip-acr", "--skip-discogs"]
+        with (
+            patch("sys.argv", argv),
+            patch("main.load_config", return_value={}),
+            patch("main.validate_config", return_value=[]),
+            patch("main.InteractivePrompts"),
+            patch("main.OneDriveSync") as MockSync,
+            patch("main.ID3Processor") as MockProc,
+        ):
+            main()
+        folder_manager = MockProc.call_args.kwargs["folder_manager"]
+        assert folder_manager.onedrive_sync is MockSync.return_value
 
 
 # ---------------------------------------------------------------------------
@@ -1679,8 +1740,8 @@ def _match_release(title="Album", track_title="Song", track_number=1, total_disc
 
 
 class TestMatchTrackFromCachedReleaseFallbackTitle:
-    def test_falls_back_to_current_tags_title(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_falls_back_to_current_tags_title(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release()
         good_track = release.tracklist[0]
 
@@ -1702,15 +1763,46 @@ class TestMatchTrackFromCachedReleaseFallbackTitle:
         )
 
 
+class TestVinylSplit:
+    def _release(self, release_id=1):
+        release = _match_release(total_discs=2)
+        release.release_id = release_id
+        release.has_vinyl_discs = True
+        release.tracklist[0].disc_number = 2
+        release.tracklist[0].sequential_number = 9
+        return release
+
+    def _position(self, p, release):
+        return _track_position(p, _af(), release, release.tracklist[0])
+
+    @pytest.mark.parametrize(
+        "answer, expected", [(True, (1, 2, 2)), (False, (9, None, None))]
+    )
+    def test_answer_decides_numbering_and_is_asked_once(
+        self, args, prompts, answer, expected
+    ):
+        prompts.confirm_vinyl_split.return_value = answer
+        p = make_processor(args, prompts)
+        release = self._release()
+        assert self._position(p, release) == expected
+        assert self._position(p, release) == expected
+        prompts.confirm_vinyl_split.assert_called_once_with(release)
+
+    def test_another_release_asks_again(self, args, prompts):
+        prompts.confirm_vinyl_split.side_effect = [True, False]
+        p = make_processor(args, prompts)
+        assert self._position(p, self._release(1)) == (1, 2, 2)
+        assert self._position(p, self._release(2)) == (9, None, None)
+        assert prompts.confirm_vinyl_split.call_count == 2
+
+
 def _printed(prompts):
     return " ".join(str(c.args[0]) for c in prompts.print.call_args_list if c.args)
 
 
 class TestUnnumberedDiscogsTrack:
-    def test_cached_release_unnumbered_track_prompts_with_hint(
-        self, config, args, prompts
-    ):
-        p = _proc(config, args, prompts)
+    def test_cached_release_unnumbered_track_prompts_with_hint(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_number=None)
         release.tracklist[0].position = "3a"
         release.tracklist[0].sequential_number = 1
@@ -1728,8 +1820,8 @@ class TestUnnumberedDiscogsTrack:
         assert 'Discogs position "3a" not understood' in _printed(prompts)
         assert "#1 of 1" in _printed(prompts)
 
-    def test_no_hint_when_track_numbered(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_no_hint_when_track_numbered(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_number=1)
         p.discogs_client = Mock()
         p.discogs_client.match_track_to_release = Mock(
@@ -1740,8 +1832,8 @@ class TestUnnumberedDiscogsTrack:
 
         assert "not understood" not in _printed(prompts)
 
-    def test_fallback_none_keeps_first_unnumbered_match(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_fallback_none_keeps_first_unnumbered_match(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="First", track_number=None)
         p.discogs_client = Mock()
         p.discogs_client.match_track_to_release = Mock(
@@ -1752,8 +1844,8 @@ class TestUnnumberedDiscogsTrack:
         assert p._match_track_from_cached_release(af, release, Mock(title="X"))
         assert af.proposed_tags.title == "First"
 
-    def test_fallback_numbered_replaces_unnumbered(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_fallback_numbered_replaces_unnumbered(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="First", track_number=None)
         numbered = DiscogsTrack(
             position="2", title="Second", track_number=2, disc_number=1
@@ -1768,8 +1860,8 @@ class TestUnnumberedDiscogsTrack:
         assert af.proposed_tags.title == "Second"
         assert af.proposed_tags.track_number == 2
 
-    def test_search_keeps_release_with_unnumbered_track(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_search_keeps_release_with_unnumbered_track(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_number=None)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[release])
@@ -1783,8 +1875,8 @@ class TestUnnumberedDiscogsTrack:
         prompts.show_discogs_candidates.assert_called_once_with([release])
         prompts.handle_no_discogs_match.assert_not_called()
 
-    def test_search_orders_numbered_releases_first(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_search_orders_numbered_releases_first(self, args, prompts):
+        p = make_processor(args, prompts)
         unnumbered = _match_release(title="U", track_number=None)
         numbered = _match_release(title="N", track_number=1)
         p.discogs_client = Mock()
@@ -1800,8 +1892,8 @@ class TestUnnumberedDiscogsTrack:
 
 
 class TestSearchAndMatchDiscogsNoReleasesBranch:
-    def test_acr_only_proposed_none_skips(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_acr_only_proposed_none_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
         prompts.handle_no_discogs_match.return_value = NoDiscogsMatchAction.ACR_ONLY
@@ -1815,10 +1907,8 @@ class TestSearchAndMatchDiscogsNoReleasesBranch:
         assert p.stats.files_skipped == 1
         assert af.proposed_tags is None
 
-    def test_manual_url_fetch_succeeds_then_no_matchable_releases(
-        self, config, args, prompts
-    ):
-        p = _proc(config, args, prompts)
+    def test_manual_url_fetch_succeeds_then_no_matchable_releases(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
@@ -1838,8 +1928,8 @@ class TestSearchAndMatchDiscogsNoReleasesBranch:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_manual_url_no_parsed_id_skips(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_manual_url_no_parsed_id_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
         prompts.handle_no_discogs_match.return_value = NoDiscogsMatchAction.MANUAL_URL
@@ -1852,8 +1942,8 @@ class TestSearchAndMatchDiscogsNoReleasesBranch:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_retry_still_no_releases_returns_none(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_retry_still_no_releases_returns_none(self, args, prompts):
+        p = make_processor(args, prompts)
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[])
         prompts.handle_no_discogs_match.return_value = NoDiscogsMatchAction.RETRY
@@ -1868,8 +1958,8 @@ class TestSearchAndMatchDiscogsNoReleasesBranch:
 
 
 class TestSearchAndMatchDiscogsWhileLoopBranches:
-    def test_acr_only_in_while_loop(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_acr_only_in_while_loop(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[release])
@@ -1885,8 +1975,8 @@ class TestSearchAndMatchDiscogsWhileLoopBranches:
         assert af.proposed_tags is not None
         assert af.proposed_tags.title == "Song"
 
-    def test_acr_only_in_while_loop_proposed_none_skips(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_acr_only_in_while_loop_proposed_none_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[release])
@@ -1902,10 +1992,8 @@ class TestSearchAndMatchDiscogsWhileLoopBranches:
         assert p.stats.files_skipped == 1
         assert af.proposed_tags is None
 
-    def test_manual_url_fetch_fails_in_while_loop_then_skip(
-        self, config, args, prompts
-    ):
-        p = _proc(config, args, prompts)
+    def test_manual_url_fetch_fails_in_while_loop_then_skip(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[release])
@@ -1924,10 +2012,8 @@ class TestSearchAndMatchDiscogsWhileLoopBranches:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_manual_url_no_parsed_id_continues_loop_in_while(
-        self, config, args, prompts
-    ):
-        p = _proc(config, args, prompts)
+    def test_manual_url_no_parsed_id_continues_loop_in_while(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[release])
@@ -1946,8 +2032,8 @@ class TestSearchAndMatchDiscogsWhileLoopBranches:
         assert p.stats.files_skipped == 1
         assert prompts.handle_no_discogs_match.call_count == 2
 
-    def test_manual_action_sets_proposed_in_while_loop(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_manual_action_sets_proposed_in_while_loop(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         manual = TrackMetadata(title="M", artist="A", album="B", track_number=1)
         p.discogs_client = Mock()
@@ -1963,8 +2049,8 @@ class TestSearchAndMatchDiscogsWhileLoopBranches:
         assert result is None
         assert af.proposed_tags is manual
 
-    def test_manual_action_none_skips_in_while_loop(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_manual_action_none_skips_in_while_loop(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[release])
@@ -1979,8 +2065,8 @@ class TestSearchAndMatchDiscogsWhileLoopBranches:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_quit_in_while_loop_exits(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_quit_in_while_loop_exits(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[release])
@@ -1992,8 +2078,8 @@ class TestSearchAndMatchDiscogsWhileLoopBranches:
         with pytest.raises(SystemExit):
             p._search_and_match_discogs(af, acr)
 
-    def test_unhandled_action_in_while_loop_returns_none(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_unhandled_action_in_while_loop_returns_none(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release(track_title="No Match")
         p.discogs_client = Mock()
         p.discogs_client.find_best_release = Mock(return_value=[release])
@@ -2008,10 +2094,8 @@ class TestSearchAndMatchDiscogsWhileLoopBranches:
 
 
 class TestSearchAndMatchDiscogsFinalSelectionBranches:
-    def test_manual_url_fetch_fails_in_candidate_selection_skips(
-        self, config, args, prompts
-    ):
-        p = _proc(config, args, prompts)
+    def test_manual_url_fetch_fails_in_candidate_selection_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release()
         track = release.tracklist[0]
         p.discogs_client = Mock()
@@ -2028,8 +2112,8 @@ class TestSearchAndMatchDiscogsFinalSelectionBranches:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_manual_metadata_entry_in_candidate_selection(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_manual_metadata_entry_in_candidate_selection(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release()
         track = release.tracklist[0]
         p.discogs_client = Mock()
@@ -2049,9 +2133,9 @@ class TestSearchAndMatchDiscogsFinalSelectionBranches:
         assert af.proposed_tags is manual_tags
 
     def test_manual_metadata_entry_in_candidate_selection_cancelled(
-        self, config, args, prompts
+        self, args, prompts
     ):
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         release = _match_release()
         track = release.tracklist[0]
         p.discogs_client = Mock()
@@ -2067,8 +2151,8 @@ class TestSearchAndMatchDiscogsFinalSelectionBranches:
         assert result is None
         assert p.stats.files_skipped == 1
 
-    def test_final_proposed_none_skips(self, config, args, prompts):
-        p = _proc(config, args, prompts)
+    def test_final_proposed_none_skips(self, args, prompts):
+        p = make_processor(args, prompts)
         release = _match_release()
         track = release.tracklist[0]
         p.discogs_client = Mock()
@@ -2085,10 +2169,10 @@ class TestSearchAndMatchDiscogsFinalSelectionBranches:
         assert p.stats.files_skipped == 1
 
     def test_force_override_declined_returns_release_without_proposed(
-        self, config, args, prompts
+        self, args, prompts
     ):
         args.force = True
-        p = _proc(config, args, prompts)
+        p = make_processor(args, prompts)
         release = _match_release()
         track = release.tracklist[0]
         p.discogs_client = Mock()

@@ -2,10 +2,21 @@
 
 import logging
 import re
+from enum import StrEnum
 
 from models import DiscogsRelease, DiscogsTrack
 
 logger = logging.getLogger(__name__)
+
+SIDES_PER_DISC = 2
+
+
+class TracklistRowType(StrEnum):
+    """Values of a Discogs tracklist row's `type_`."""
+
+    HEADING = "heading"
+    TRACK = "track"
+
 
 # Position format patterns
 _RE_VINYL = re.compile(r"^([A-Za-z])(\d+)$")
@@ -30,6 +41,11 @@ def parse_vinyl_position(position: str) -> tuple:
     if match:
         return match.group(1).upper(), int(match.group(2))
     return None, None
+
+
+def side_to_disc(side: str) -> int:
+    """Disc number of an uppercase vinyl side letter: A and B are disc 1."""
+    return (ord(side) - ord("A")) // SIDES_PER_DISC + 1
 
 
 def is_roman_numeral_position(position: str) -> bool:
@@ -68,7 +84,7 @@ def parse_position(position: str) -> tuple:
     if vinyl_match:
         side = vinyl_match.group(1).upper()
         track = int(vinyl_match.group(2))
-        disc = (ord(side) - ord("A")) // 2 + 1
+        disc = side_to_disc(side)
         return track, disc
 
     simple_match = _RE_SIMPLE_TRACK.match(position)
@@ -100,7 +116,7 @@ def _iter_track_entries(tracklist: list, heading: str = None) -> list:
     index track holding its sub_tracks, or the last preceding "heading" row."""
     entries = []
     for track_data in tracklist:
-        if track_data.get("type_") == "heading":
+        if track_data.get("type_") == TracklistRowType.HEADING:
             heading = track_data.get("title") or heading
         sub_tracks = track_data.get("sub_tracks")
         if sub_tracks:
@@ -119,7 +135,8 @@ def parse_release(data: dict, is_master: bool = False) -> DiscogsRelease:
     has_vinyl_positions = False
 
     for track_data in _iter_track_entries(data.get("tracklist", [])):
-        if track_data.get("type_", "track") != "track":
+        row_type = track_data.get("type_", TracklistRowType.TRACK)
+        if row_type != TracklistRowType.TRACK:
             continue
         position = track_data.get("position", "")
         if _RE_DVD.match(position):
@@ -156,7 +173,7 @@ def parse_release(data: dict, is_master: bool = False) -> DiscogsRelease:
         current_disc = 1
 
         for side, track_on_side, track_data in vinyl_tracks:
-            disc = (ord(side) - ord("A")) // 2 + 1
+            disc = side_to_disc(side)
             if disc != current_disc:
                 track_number = 1
                 current_disc = disc

@@ -2,7 +2,7 @@
 
 import sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -10,13 +10,33 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from id3_handler import ID3Handler
 from id3_handler.formats import parse_track_disc, parse_year
-from models import TrackMetadata
+from id3_handler.tag_handlers import FlacTagHandler, Mp3TagHandler, default_tag_handlers
+from models import AudioFormat, TrackMetadata
 
 
 @pytest.fixture
 def handler():
     """Create an ID3Handler instance."""
     return ID3Handler()
+
+
+def test_injected_tag_handler_is_used_for_its_format(tmp_path):
+    song = tmp_path / "song.mp3"
+    song.write_bytes(b"data")
+    fake = Mock()
+    fake.read_tags.return_value = TrackMetadata(title="Old")
+    fake.write_tags.return_value = True
+    handlers = {**default_tag_handlers(), AudioFormat.MP3: fake}
+    handler = ID3Handler(tag_handlers=handlers)
+
+    assert handler.read_tags(str(song)).title == "Old"
+    new = TrackMetadata(title="New")
+    assert handler.write_tags(str(song), new, preserve_existing=False) is True
+    fake.write_tags.assert_called_once_with(str(song), new)
+
+    with patch.object(FlacTagHandler, "read_tags", return_value=new) as read_flac:
+        assert handler.read_tags("song.flac") is new
+    read_flac.assert_called_once_with("song.flac")
 
 
 class TestParseTrackDisc:
@@ -182,7 +202,7 @@ class TestWriteTags:
 
         with (
             patch.object(handler, "read_tags", side_effect=fake_read_tags),
-            patch.object(handler, "_write_mp3_tags", side_effect=fake_write_mp3),
+            patch.object(Mp3TagHandler, "write_tags", side_effect=fake_write_mp3),
             pytest.raises(RuntimeError, match="Write corrupted"),
         ):
             handler.write_tags(
@@ -200,7 +220,7 @@ class TestWriteTags:
 
         with (
             patch.object(handler, "read_tags", return_value=metadata),
-            patch.object(handler, "_write_mp3_tags", return_value=True),
+            patch.object(Mp3TagHandler, "write_tags", return_value=True),
         ):
             result = handler.write_tags(
                 str(mp3_file), metadata, preserve_existing=False
@@ -222,7 +242,7 @@ class TestWriteTags:
 
         with (
             patch.object(handler, "read_tags", side_effect=tracking_read),
-            patch.object(handler, "_write_mp3_tags", return_value=True),
+            patch.object(Mp3TagHandler, "write_tags", return_value=True),
         ):
             result = handler.write_tags(
                 str(mp3_file), metadata, preserve_existing=False
@@ -242,7 +262,7 @@ class TestWriteTags:
 
         with (
             patch.object(handler, "read_tags", return_value=metadata),
-            patch.object(handler, "_write_mp3_tags", side_effect=OSError("disk full")),
+            patch.object(Mp3TagHandler, "write_tags", side_effect=OSError("disk full")),
             pytest.raises(RuntimeError, match="Failed to write tags"),
         ):
             handler.write_tags(str(mp3_file), metadata, preserve_existing=False)

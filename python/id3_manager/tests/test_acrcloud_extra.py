@@ -10,7 +10,11 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from acrcloud_client import GENERAL_ERROR_CODE, ACRCloudClient
+from acrcloud_client import (
+    GENERAL_ERROR_CODE,
+    LIMIT_EXCEEDED_CODE,
+    ACRCloudClient,
+)
 from models import ACRCloudResult
 
 
@@ -209,3 +213,48 @@ class TestRecognizeWithRetry:
             patch("acrcloud_client.time.sleep"),
         ):
             assert client.recognize_with_retry(str(f), max_attempts=1) is None
+
+    def test_returns_none_after_final_timeout(self, client):
+        with (
+            patch.object(
+                client, "recognize", side_effect=requests.exceptions.Timeout()
+            ) as mock_recognize,
+            patch("acrcloud_client.time.sleep") as mock_sleep,
+        ):
+            assert client.recognize_with_retry("song.mp3") is None
+        assert mock_recognize.call_count == 4
+        assert [c.args[0] for c in mock_sleep.call_args_list] == [2, 2, 2]
+
+
+class TestLimitExceeded:
+    """The wait has no maximum: always use a side_effect list, or the test loops forever."""
+
+    LIMIT = {"status": {"code": LIMIT_EXCEEDED_CODE}}
+    OK = {
+        "status": {"code": 0},
+        "metadata": {"music": [{"title": "T", "artists": [], "score": 80}]},
+    }
+
+    def test_waits_an_hour_and_retries_on_limit(self, client):
+        with (
+            patch.object(
+                client, "_call_api", side_effect=[self.LIMIT, self.LIMIT, self.OK]
+            ) as call_api,
+            patch("acrcloud_client.time.sleep") as mock_sleep,
+        ):
+            result = client.recognize("song.mp3")
+        assert call_api.call_count == 3
+        assert result.title == "T"
+        assert [c.args[0] for c in mock_sleep.call_args_list] == [3600, 3600]
+        assert len({c.args[0] for c in call_api.call_args_list}) == 1
+        client._audio_handler.export_audio_segment.assert_called_once()
+
+    def test_interrupt_during_limit_wait_propagates(self, client):
+        with (
+            patch.object(client, "_call_api", side_effect=[self.LIMIT]) as call_api,
+            patch("acrcloud_client.time.sleep", side_effect=KeyboardInterrupt),
+            pytest.raises(KeyboardInterrupt),
+        ):
+            client.recognize("song.mp3")
+        assert call_api.call_count == 1
+        assert not Path(call_api.call_args.args[0]).exists()

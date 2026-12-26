@@ -3,6 +3,7 @@
 import logging
 import re
 import time
+from http import HTTPStatus
 from typing import List, Optional
 
 import requests
@@ -12,6 +13,15 @@ from models import DiscogsRelease, DiscogsTrack
 from . import parsing as _parsing
 
 logger = logging.getLogger(__name__)
+
+REQUEST_TIMEOUT_SECONDS = 15
+RATE_LIMIT_PER_MINUTE = 60
+RATE_LIMIT_WAIT_SECONDS = 60
+LOW_QUOTA = 5
+MIN_REQUEST_INTERVAL_SECONDS = 1.0
+MAX_CANDIDATES = 5
+MIN_MATCH_SCORE = 0.7
+MAX_FUZZ_SCORE = 100
 
 # Title normalization patterns for track matching
 _RE_LEADING_TRACKNUM = re.compile(r"^\d+[\.\-\s]+")
@@ -24,27 +34,29 @@ class DiscogsClient:
     BASE_URL = "https://api.discogs.com"
     USER_AGENT = "ID3Manager/1.0 +https://github.com/gargascripts"
 
-    def __init__(self, user_token: str):
+    def __init__(self, user_token: str, session: Optional[requests.Session] = None):
         self.user_token = user_token
-        self.session = requests.Session()
+        self.session = session if session is not None else requests.Session()
         self.session.headers.update(
             {
                 "Authorization": f"Discogs token={user_token}",
                 "User-Agent": self.USER_AGENT,
             }
         )
-        self.rate_limit_remaining = 60
+        self.rate_limit_remaining = RATE_LIMIT_PER_MINUTE
         self._last_request_time = 0
 
     def _respect_rate_limit(self):
         elapsed = time.time() - self._last_request_time
-        if elapsed < 1.0:
-            time.sleep(1.0 - elapsed)
+        if elapsed < MIN_REQUEST_INTERVAL_SECONDS:
+            time.sleep(MIN_REQUEST_INTERVAL_SECONDS - elapsed)
 
-        if self.rate_limit_remaining <= 5:
-            logger.warning("Approaching rate limit, waiting 60 seconds...")
-            time.sleep(60)
-            self.rate_limit_remaining = 60
+        if self.rate_limit_remaining <= LOW_QUOTA:
+            logger.warning(
+                f"Approaching rate limit, waiting {RATE_LIMIT_WAIT_SECONDS} seconds..."
+            )
+            time.sleep(RATE_LIMIT_WAIT_SECONDS)
+            self.rate_limit_remaining = RATE_LIMIT_PER_MINUTE
 
     def _update_rate_limit(self, response: requests.Response):
         remaining = response.headers.get("X-Discogs-Ratelimit-Remaining")
@@ -68,7 +80,9 @@ class DiscogsClient:
 
         try:
             resp = self.session.get(
-                f"{self.BASE_URL}/database/search", params=params, timeout=15
+                f"{self.BASE_URL}/database/search",
+                params=params,
+                timeout=REQUEST_TIMEOUT_SECONDS,
             )
             resp.raise_for_status()
             self._update_rate_limit(resp)
@@ -78,48 +92,33 @@ class DiscogsClient:
             return []
 
     def get_release(self, release_id: int) -> Optional[DiscogsRelease]:
+        return self._fetch(release_id, is_master=False)
+
+    def get_master(self, master_id: int) -> Optional[DiscogsRelease]:
+        return self._fetch(master_id, is_master=True)
+
+    def _fetch(self, entity_id: int, is_master: bool) -> Optional[DiscogsRelease]:
+        kind = "master" if is_master else "release"
         self._respect_rate_limit()
 
         try:
             resp = self.session.get(
-                f"{self.BASE_URL}/releases/{release_id}", timeout=15
+                f"{self.BASE_URL}/{kind}s/{entity_id}", timeout=REQUEST_TIMEOUT_SECONDS
             )
             resp.raise_for_status()
             self._update_rate_limit(resp)
-            return _parsing.parse_release(resp.json())
-        except requests.exceptions.HTTPError as e:
-            if e.response is not None and e.response.status_code == 404:
-                logger.warning(
-                    f"Discogs release {release_id} not fetchable (404) — "
-                    f"likely deleted/withdrawn, private, or still in moderation "
-                    f"while search index is stale. Skipping."
-                )
-                return None
-            logger.error(f"Discogs release fetch error: {e}")
-            return None
+            return _parsing.parse_release(resp.json(), is_master=is_master)
         except requests.exceptions.RequestException as e:
-            logger.error(f"Discogs release fetch error: {e}")
-            return None
-
-    def get_master(self, master_id: int) -> Optional[DiscogsRelease]:
-        self._respect_rate_limit()
-
-        try:
-            resp = self.session.get(f"{self.BASE_URL}/masters/{master_id}", timeout=15)
-            resp.raise_for_status()
-            self._update_rate_limit(resp)
-            return _parsing.parse_release(resp.json(), is_master=True)
-        except requests.exceptions.HTTPError as e:
-            if e.response is not None and e.response.status_code == 404:
+            if (
+                e.response is not None
+                and e.response.status_code == HTTPStatus.NOT_FOUND
+            ):
                 logger.warning(
-                    f"Discogs master {master_id} not fetchable (404) — "
-                    f"likely deleted/withdrawn or still in moderation. Skipping."
+                    f"Discogs {kind} {entity_id} not fetchable (404) — likely "
+                    f"deleted/withdrawn, private, or still in moderation. Skipping."
                 )
-                return None
-            logger.error(f"Discogs master fetch error: {e}")
-            return None
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Discogs master fetch error: {e}")
+            else:
+                logger.error(f"Discogs {kind} fetch error: {e}")
             return None
 
     def get_entity(self, entity_id: int, is_master: bool) -> Optional[DiscogsRelease]:
@@ -133,7 +132,7 @@ class DiscogsClient:
         artist: str,
         album: Optional[str] = None,
         track: Optional[str] = None,
-        max_results: int = 5,
+        max_results: int = MAX_CANDIDATES,
     ) -> List[DiscogsRelease]:
         results = []
         if album:
@@ -188,12 +187,12 @@ class DiscogsClient:
             if clean_title == clean_track:
                 return track
 
-            score = fuzz.token_sort_ratio(clean_title, clean_track) / 100
+            score = fuzz.token_sort_ratio(clean_title, clean_track) / MAX_FUZZ_SCORE
             if score > best_score:
                 best_score = score
                 best_match = track
 
-        if best_score > 0.7:
+        if best_score > MIN_MATCH_SCORE:
             return best_match
 
         return None

@@ -10,6 +10,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from id3_handler import ID3Handler, ID3_ENCODING_UTF8
 from id3_handler.formats import get_tag_str, get_mp4_tag, MP4_TAGS
+from id3_handler.tag_handlers import (
+    FlacTagHandler,
+    M4aTagHandler,
+    Mp3TagHandler,
+    OggTagHandler,
+    WmaTagHandler,
+)
 from models import TrackMetadata
 
 # ---------------------------------------------------------------------------
@@ -140,8 +147,8 @@ class TestReadMp3Tags:
             year=2021,
         )
         make_mp3_with_mutagen(f, meta)
-        handler = ID3Handler()
-        result = handler._read_mp3_tags(str(f))
+        handler = Mp3TagHandler()
+        result = handler.read_tags(str(f))
         assert result.title == "Round Trip"
         assert result.artist == "Test Artist"
         assert result.album == "Test Album"
@@ -152,8 +159,8 @@ class TestReadMp3Tags:
     def test_reads_empty_mp3(self, tmp_path):
         f = tmp_path / "empty.mp3"
         make_mp3(f)
-        handler = ID3Handler()
-        result = handler._read_mp3_tags(str(f))
+        handler = Mp3TagHandler()
+        result = handler.read_tags(str(f))
         assert isinstance(result, TrackMetadata)
 
     def test_reads_disc_info_from_mp3(self, tmp_path):
@@ -170,8 +177,8 @@ class TestReadMp3Tags:
             audio.save()
         except Exception:
             return
-        handler = ID3Handler()
-        result = handler._read_mp3_tags(str(f))
+        handler = Mp3TagHandler()
+        result = handler.read_tags(str(f))
         assert result.disc_number == 2
         assert result.total_discs == 3
 
@@ -195,9 +202,9 @@ class TestReadFlacTags:
             year=2019,
         )
         make_flac(f, meta)
-        handler = ID3Handler()
+        handler = FlacTagHandler()
         try:
-            result = handler._read_flac_tags(str(f))
+            result = handler.read_tags(str(f))
             assert result.title == "FLAC Song"
             assert result.artist == "FLAC Artist"
             assert result.track_number == 5
@@ -212,7 +219,7 @@ class TestReadFlacTags:
         """FLAC totaltracks tag is read when tracknumber has no total part."""
         f = tmp_path / "fallback.flac"
         make_flac(f)
-        handler = ID3Handler()
+        handler = FlacTagHandler()
 
         # Patch FLAC to return controlled tags
         mock_audio = MagicMock()
@@ -230,7 +237,7 @@ class TestReadFlacTags:
         }.get(key, default)
 
         with patch("id3_handler.tag_handlers.flac.FLAC", return_value=mock_audio):
-            result = handler._read_flac_tags(str(f))
+            result = handler.read_tags(str(f))
         assert result.track_number == 5
         assert result.total_tracks == 12
         assert result.total_discs == 2
@@ -238,7 +245,7 @@ class TestReadFlacTags:
     def test_handles_invalid_totaltracks(self, tmp_path):
         f = tmp_path / "bad_total.flac"
         make_flac(f)
-        handler = ID3Handler()
+        handler = FlacTagHandler()
 
         mock_audio = MagicMock()
         mock_audio.get = lambda key, default=[""]: {
@@ -255,7 +262,7 @@ class TestReadFlacTags:
         }.get(key, default)
 
         with patch("id3_handler.tag_handlers.flac.FLAC", return_value=mock_audio):
-            result = handler._read_flac_tags(str(f))
+            result = handler.read_tags(str(f))
         assert result.track_number == 3
         assert result.total_tracks is None
         assert result.total_discs is None
@@ -269,7 +276,7 @@ class TestReadFlacTags:
 class TestReadM4aTags:
     def test_reads_tags_from_m4a(self, tmp_path):
         f = tmp_path / "song.m4a"
-        handler = ID3Handler()
+        handler = M4aTagHandler()
 
         mock_audio = MagicMock()
         mock_audio.tags = {
@@ -284,7 +291,7 @@ class TestReadM4aTags:
         }
 
         with patch("id3_handler.tag_handlers.m4a.MP4", return_value=mock_audio):
-            result = handler._read_m4a_tags(str(f))
+            result = handler.read_tags(str(f))
         assert result.title == "M4A Song"
         assert result.artist == "M4A Artist"
         assert result.album == "M4A Album"
@@ -295,13 +302,13 @@ class TestReadM4aTags:
 
     def test_reads_empty_m4a_tags(self, tmp_path):
         f = tmp_path / "empty.m4a"
-        handler = ID3Handler()
+        handler = M4aTagHandler()
 
         mock_audio = MagicMock()
         mock_audio.tags = {}
 
         with patch("id3_handler.tag_handlers.m4a.MP4", return_value=mock_audio):
-            result = handler._read_m4a_tags(str(f))
+            result = handler.read_tags(str(f))
         assert result.track_number is None
         assert result.disc_number is None
 
@@ -314,7 +321,7 @@ class TestReadM4aTags:
 class TestReadWmaTags:
     def test_reads_tags_from_wma(self, tmp_path):
         f = tmp_path / "song.wma"
-        handler = ID3Handler()
+        handler = WmaTagHandler()
 
         mock_audio = MagicMock()
         mock_audio.tags = {
@@ -329,7 +336,7 @@ class TestReadWmaTags:
         }
 
         with patch("id3_handler.tag_handlers.wma.ASF", return_value=mock_audio):
-            result = handler._read_wma_tags(str(f))
+            result = handler.read_tags(str(f))
         assert result.title == "WMA Song"
         assert result.artist == "WMA Artist"
         assert result.album == "WMA Album"
@@ -343,13 +350,13 @@ class TestReadWmaTags:
 
     def test_reads_empty_wma_tags(self, tmp_path):
         f = tmp_path / "empty.wma"
-        handler = ID3Handler()
+        handler = WmaTagHandler()
 
         mock_audio = MagicMock()
         mock_audio.tags = {}
 
         with patch("id3_handler.tag_handlers.wma.ASF", return_value=mock_audio):
-            result = handler._read_wma_tags(str(f))
+            result = handler.read_tags(str(f))
         assert result.track_number is None
         assert result.disc_number is None
 
@@ -361,7 +368,7 @@ class TestReadWmaTags:
 
 class TestOggTags:
     def test_reads_tags_from_ogg(self, tmp_path):
-        handler = ID3Handler()
+        handler = OggTagHandler()
         mock_audio = {
             "title": ["OGG Song"],
             "artist": ["OGG Artist"],
@@ -370,7 +377,7 @@ class TestOggTags:
             "date": ["2018"],
         }
         with patch("id3_handler.tag_handlers.ogg.File", return_value=mock_audio):
-            result = handler._read_ogg_tags(str(tmp_path / "song.ogg"))
+            result = handler.read_tags(str(tmp_path / "song.ogg"))
         assert result.title == "OGG Song"
         assert result.artist == "OGG Artist"
         assert result.album_artist == "Album Artist"
@@ -379,11 +386,11 @@ class TestOggTags:
         assert result.year == 2018
 
     def test_write_ogg_tags(self, tmp_path):
-        handler = ID3Handler()
+        handler = OggTagHandler()
         meta = TrackMetadata(title="OGG Written", artist="A", track_number=4, year=2016)
         mock_audio = MagicMock()
         with patch("id3_handler.tag_handlers.ogg.File", return_value=mock_audio):
-            assert handler._write_ogg_tags(str(tmp_path / "w.ogg"), meta) is True
+            assert handler.write_tags(str(tmp_path / "w.ogg"), meta) is True
         mock_audio.save.assert_called_once()
         calls = {c[0][0]: c[0][1] for c in mock_audio.__setitem__.call_args_list}
         assert calls == {"title": "OGG Written", "artist": "A", "tracknumber": "4", "date": "2016"}
@@ -391,7 +398,7 @@ class TestOggTags:
     def test_unrecognized_ogg_raises(self, tmp_path):
         with patch("id3_handler.tag_handlers.ogg.File", return_value=None):
             with pytest.raises(ValueError):
-                ID3Handler()._read_ogg_tags(str(tmp_path / "bad.ogg"))
+                OggTagHandler().read_tags(str(tmp_path / "bad.ogg"))
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +410,7 @@ class TestWriteTagsMethods:
     def test_write_mp3_tags_round_trip(self, tmp_path):
         f = tmp_path / "w.mp3"
         make_mp3(f)
-        handler = ID3Handler()
+        handler = Mp3TagHandler()
         meta = TrackMetadata(
             title="Written",
             artist="W Artist",
@@ -416,7 +423,7 @@ class TestWriteTagsMethods:
             genre="Jazz",
         )
         try:
-            result = handler._write_mp3_tags(str(f), meta)
+            result = handler.write_tags(str(f), meta)
             assert result is True
         except Exception:
             pytest.skip("MP3 write not supported in this env")
@@ -424,7 +431,7 @@ class TestWriteTagsMethods:
     def test_write_flac_tags_round_trip(self, tmp_path):
         f = tmp_path / "w.flac"
         make_flac(f)
-        handler = ID3Handler()
+        handler = FlacTagHandler()
         meta = TrackMetadata(
             title="Flac Written",
             artist="FL Artist",
@@ -437,14 +444,14 @@ class TestWriteTagsMethods:
             genre="Classical",
         )
         try:
-            result = handler._write_flac_tags(str(f), meta)
+            result = handler.write_tags(str(f), meta)
             assert result is True
         except Exception:
             pytest.skip("FLAC write not supported in this env")
 
     def test_write_m4a_tags_round_trip(self, tmp_path):
         f = tmp_path / "w.m4a"
-        handler = ID3Handler()
+        handler = M4aTagHandler()
         meta = TrackMetadata(
             title="M4A Written",
             artist="M4A Artist",
@@ -461,13 +468,13 @@ class TestWriteTagsMethods:
         mock_audio.tags = {}
 
         with patch("id3_handler.tag_handlers.m4a.MP4", return_value=mock_audio):
-            result = handler._write_m4a_tags(str(f), meta)
+            result = handler.write_tags(str(f), meta)
         assert result is True
         mock_audio.save.assert_called_once()
 
     def test_write_wma_tags_round_trip(self, tmp_path):
         f = tmp_path / "w.wma"
-        handler = ID3Handler()
+        handler = WmaTagHandler()
         meta = TrackMetadata(
             title="WMA Written",
             artist="WMA Artist",
@@ -484,7 +491,7 @@ class TestWriteTagsMethods:
         mock_audio = MagicMock()
 
         with patch("id3_handler.tag_handlers.wma.ASF", return_value=mock_audio):
-            result = handler._write_wma_tags(str(f), meta)
+            result = handler.write_tags(str(f), meta)
         assert result is True
         mock_audio.save.assert_called_once()
         calls = {c[0][0]: c[0][1] for c in mock_audio.__setitem__.call_args_list}
@@ -499,7 +506,7 @@ class TestWriteTagsMethods:
 
     def test_write_m4a_creates_tags_if_none(self, tmp_path):
         f = tmp_path / "notags.m4a"
-        handler = ID3Handler()
+        handler = M4aTagHandler()
 
         real_tags = {}
         mock_audio = MagicMock()
@@ -511,7 +518,7 @@ class TestWriteTagsMethods:
         mock_audio.add_tags.side_effect = fake_add_tags
 
         with patch("id3_handler.tag_handlers.m4a.MP4", return_value=mock_audio):
-            handler._write_m4a_tags(str(f), TrackMetadata(title="T"))
+            handler.write_tags(str(f), TrackMetadata(title="T"))
         mock_audio.add_tags.assert_called_once()
 
 
@@ -539,7 +546,7 @@ class TestWriteTagsPreserveExisting:
 
         with (
             patch.object(handler, "read_tags", side_effect=mock_read),
-            patch.object(handler, "_write_mp3_tags", return_value=True),
+            patch.object(Mp3TagHandler, "write_tags", return_value=True),
         ):
             result = handler.write_tags(str(f), new_meta, preserve_existing=True)
 
@@ -553,11 +560,11 @@ class TestWriteTagsPreserveExisting:
         f.write_bytes(b"original")
         handler = ID3Handler()
 
-        # Pre-write read succeeds; _write_mp3_tags raises; restore write_bytes also fails
+        # Pre-write read succeeds; Mp3TagHandler.write_tags raises; restore write_bytes also fails
         with (
             patch.object(handler, "read_tags", return_value=TrackMetadata(title="T")),
             patch.object(
-                handler, "_write_mp3_tags", side_effect=OSError("write error")
+                Mp3TagHandler, "write_tags", side_effect=OSError("write error")
             ),
             patch("id3_handler.Path.write_bytes", side_effect=OSError("disk full")),
             pytest.raises(RuntimeError),
@@ -574,7 +581,7 @@ class TestWriteTagsPreserveExisting:
 
         with (
             patch.object(handler, "read_tags", return_value=TrackMetadata(title="T")),
-            patch.object(handler, "_write_mp3_tags", return_value=False),
+            patch.object(Mp3TagHandler, "write_tags", return_value=False),
         ):
             result = handler.write_tags(
                 str(f), TrackMetadata(title="T"), preserve_existing=False
@@ -645,7 +652,7 @@ class TestWriteTagsFormatDispatch:
         handler = ID3Handler()
         with (
             patch.object(handler, "read_tags", return_value=TrackMetadata(title="T")),
-            patch.object(handler, "_write_flac_tags", return_value=True) as mock_w,
+            patch.object(FlacTagHandler, "write_tags", return_value=True) as mock_w,
         ):
             result = handler.write_tags(
                 str(f), TrackMetadata(title="T"), preserve_existing=False
@@ -659,7 +666,7 @@ class TestWriteTagsFormatDispatch:
         handler = ID3Handler()
         with (
             patch.object(handler, "read_tags", return_value=TrackMetadata(title="T")),
-            patch.object(handler, "_write_m4a_tags", return_value=True) as mock_w,
+            patch.object(M4aTagHandler, "write_tags", return_value=True) as mock_w,
         ):
             result = handler.write_tags(
                 str(f), TrackMetadata(title="T"), preserve_existing=False
@@ -700,10 +707,10 @@ class TestWriteTagsRestoreFailureAfterFalse:
         f = tmp_path / "song.mp3"
         f.write_bytes(b"original")
         handler = ID3Handler()
-        # _write_mp3_tags returns False (write failed); restore write_bytes also fails
+        # Mp3TagHandler.write_tags returns False (write failed); restore write_bytes also fails
         with (
             patch.object(handler, "read_tags", return_value=TrackMetadata(title="T")),
-            patch.object(handler, "_write_mp3_tags", return_value=False),
+            patch.object(Mp3TagHandler, "write_tags", return_value=False),
             patch("id3_handler.Path.write_bytes", side_effect=OSError("disk full")),
         ):
             with pytest.raises(RuntimeError, match="restore also failed"):
@@ -733,7 +740,7 @@ class TestWriteTagsRestoreFailureAfterValidation:
 
         with (
             patch.object(handler, "read_tags", side_effect=mock_read),
-            patch.object(handler, "_write_mp3_tags", return_value=True),
+            patch.object(Mp3TagHandler, "write_tags", return_value=True),
             patch("id3_handler.Path.write_bytes", side_effect=OSError("disk full")),
         ):
             with pytest.raises(RuntimeError, match="restore also failed"):
@@ -743,7 +750,7 @@ class TestWriteTagsRestoreFailureAfterValidation:
 
 
 # ---------------------------------------------------------------------------
-# _write_mp3_tags — album_artist field (line 255)
+# Mp3TagHandler.write_tags — album_artist field (line 255)
 # ---------------------------------------------------------------------------
 
 
@@ -751,7 +758,7 @@ class TestWriteMp3TagsAlbumArtist:
     def test_writes_album_artist(self, tmp_path):
         f = tmp_path / "aa.mp3"
         make_mp3(f)
-        handler = ID3Handler()
+        handler = Mp3TagHandler()
         meta = TrackMetadata(
             title="T",
             artist="A",
@@ -760,7 +767,7 @@ class TestWriteMp3TagsAlbumArtist:
             track_number=1,
         )
         try:
-            result = handler._write_mp3_tags(str(f), meta)
+            result = handler.write_tags(str(f), meta)
             assert result is True
             from mutagen.mp3 import MP3
 
@@ -771,7 +778,7 @@ class TestWriteMp3TagsAlbumArtist:
 
 
 # ---------------------------------------------------------------------------
-# _write_flac_tags — full body via mocks (lines 278-300)
+# FlacTagHandler.write_tags — full body via mocks (lines 278-300)
 # ---------------------------------------------------------------------------
 
 
@@ -779,7 +786,7 @@ class TestWriteFlacTagsMocked:
     def test_writes_all_fields_to_flac(self, tmp_path):
         f = tmp_path / "w.flac"
         f.write_bytes(b"dummy")
-        handler = ID3Handler()
+        handler = FlacTagHandler()
 
         mock_audio = MagicMock()
         mock_audio.__setitem__ = MagicMock()
@@ -798,7 +805,7 @@ class TestWriteFlacTagsMocked:
         )
 
         with patch("id3_handler.tag_handlers.flac.FLAC", return_value=mock_audio):
-            result = handler._write_flac_tags(str(f), meta)
+            result = handler.write_tags(str(f), meta)
 
         assert result is True
         mock_audio.save.assert_called_once()
@@ -818,13 +825,13 @@ class TestWriteFlacTagsMocked:
     def test_writes_minimal_flac_no_optional_fields(self, tmp_path):
         f = tmp_path / "min.flac"
         f.write_bytes(b"dummy")
-        handler = ID3Handler()
+        handler = FlacTagHandler()
 
         mock_audio = MagicMock()
         mock_audio.__setitem__ = MagicMock()
 
         with patch("id3_handler.tag_handlers.flac.FLAC", return_value=mock_audio):
-            result = handler._write_flac_tags(str(f), TrackMetadata(title="T"))
+            result = handler.write_tags(str(f), TrackMetadata(title="T"))
 
         assert result is True
         calls = {c[0][0] for c in mock_audio.__setitem__.call_args_list}
@@ -833,14 +840,14 @@ class TestWriteFlacTagsMocked:
 
 
 # ---------------------------------------------------------------------------
-# _write_m4a_tags — album_artist field (line 315)
+# M4aTagHandler.write_tags — album_artist field (line 315)
 # ---------------------------------------------------------------------------
 
 
 class TestWriteM4aTagsAlbumArtist:
     def test_writes_album_artist(self, tmp_path):
         f = tmp_path / "aa.m4a"
-        handler = ID3Handler()
+        handler = M4aTagHandler()
 
         mock_audio = MagicMock()
         mock_audio.tags = {}
@@ -854,7 +861,7 @@ class TestWriteM4aTagsAlbumArtist:
         )
 
         with patch("id3_handler.tag_handlers.m4a.MP4", return_value=mock_audio):
-            result = handler._write_m4a_tags(str(f), meta)
+            result = handler.write_tags(str(f), meta)
 
         assert result is True
         assert "aART" in mock_audio.tags
@@ -870,7 +877,7 @@ class TestReadTagsDispatch:
         f = tmp_path / "x.mp3"
         f.touch()
         handler = ID3Handler()
-        with patch.object(handler, "_read_mp3_tags", return_value=TrackMetadata()) as m:
+        with patch.object(Mp3TagHandler, "read_tags", return_value=TrackMetadata()) as m:
             handler.read_tags(str(f))
         m.assert_called_once_with(str(f))
 
@@ -879,7 +886,7 @@ class TestReadTagsDispatch:
         f.touch()
         handler = ID3Handler()
         with patch.object(
-            handler, "_read_flac_tags", return_value=TrackMetadata()
+            FlacTagHandler, "read_tags", return_value=TrackMetadata()
         ) as m:
             handler.read_tags(str(f))
         m.assert_called_once_with(str(f))
@@ -888,7 +895,7 @@ class TestReadTagsDispatch:
         f = tmp_path / "x.m4a"
         f.touch()
         handler = ID3Handler()
-        with patch.object(handler, "_read_m4a_tags", return_value=TrackMetadata()) as m:
+        with patch.object(M4aTagHandler, "read_tags", return_value=TrackMetadata()) as m:
             handler.read_tags(str(f))
         m.assert_called_once_with(str(f))
 
@@ -896,7 +903,15 @@ class TestReadTagsDispatch:
         f = tmp_path / "x.wma"
         f.touch()
         handler = ID3Handler()
-        with patch.object(handler, "_read_wma_tags", return_value=TrackMetadata()) as m:
+        with patch.object(WmaTagHandler, "read_tags", return_value=TrackMetadata()) as m:
+            handler.read_tags(str(f))
+        m.assert_called_once_with(str(f))
+
+    def test_dispatches_to_read_ogg(self, tmp_path):
+        f = tmp_path / "x.ogg"
+        f.touch()
+        handler = ID3Handler()
+        with patch.object(OggTagHandler, "read_tags", return_value=TrackMetadata()) as m:
             handler.read_tags(str(f))
         m.assert_called_once_with(str(f))
 

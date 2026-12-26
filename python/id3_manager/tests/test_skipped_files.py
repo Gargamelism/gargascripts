@@ -17,9 +17,9 @@ from models import (
     ConfirmAction,
     NoACRMatchAction,
 )
-from processor import ID3Processor
 from processor import dispatch as _dispatch
 from processor import finalize as _finalize
+from tests.helpers import make_processor
 
 
 # ---------------------------------------------------------------------------
@@ -51,16 +51,6 @@ def args():
         onedrive_remote="onedrive:",
         rclone_path=None,
     )
-
-
-@pytest.fixture
-def config():
-    return {
-        "acrcloud_host": "host",
-        "acrcloud_access_key": "k",
-        "acrcloud_access_secret": "s",
-        "discogs_user_token": "tok",
-    }
 
 
 @pytest.fixture
@@ -119,8 +109,8 @@ class TestProcessingStatsSkippedFiles:
 
 
 class TestDispatchSkipTracking:
-    def _make_proc(self, config, args, prompts):
-        proc = ID3Processor(config, args, prompts)
+    def _make_proc(self, args, prompts):
+        proc = make_processor(args, prompts)
         acr = Mock()
         acr.recognize_with_retry.return_value = None
         proc.acr_client = acr
@@ -128,20 +118,20 @@ class TestDispatchSkipTracking:
         prompts.handle_no_acr_match.return_value = NoACRMatchAction.SKIP
         return proc
 
-    def test_skip_action_appends_to_skipped_files(self, config, args, prompts):
-        proc = self._make_proc(config, args, prompts)
+    def test_skip_action_appends_to_skipped_files(self, args, prompts):
+        proc = self._make_proc(args, prompts)
         af = _af(track=None)  # incomplete → needs_processing=True
         _dispatch.process_single_file_obj(proc, af)
         assert af in proc.stats.skipped_files
 
-    def test_skip_action_increments_counter(self, config, args, prompts):
-        proc = self._make_proc(config, args, prompts)
+    def test_skip_action_increments_counter(self, args, prompts):
+        proc = self._make_proc(args, prompts)
         _dispatch.process_single_file_obj(proc, _af(track=None))
         assert proc.stats.files_skipped == 1
 
-    def test_confirm_skip_extends_skipped_files(self, config, args, prompts):
+    def test_confirm_skip_extends_skipped_files(self, args, prompts):
         """User skips the confirm-changes prompt → files added to skipped_files."""
-        proc = ID3Processor(config, args, prompts)
+        proc = make_processor(args, prompts)
         files = [
             _af(title="T1", with_proposed=True),
             _af(title="T2", path="/f/t2.mp3", with_proposed=True),
@@ -173,10 +163,19 @@ class TestReviewSkippedFilesUI:
         out = capsys.readouterr().out
         assert "Song" in out
 
-    def test_invalid_input_then_done(self, ui):
-        files = [_af()]
-        with patch("builtins.input", side_effect=["999", "d"]):
+    @pytest.mark.parametrize("answer", ["bad", "999"])
+    def test_invalid_selection_is_reported_once(self, ui, capsys, answer):
+        with patch("builtins.input", side_effect=[answer, "d"]):
+            ui.review_skipped_files([_af()])
+        assert capsys.readouterr().out.count("Invalid selection") == 1
+
+    def test_album_edit_sets_every_file_and_returns_to_menu(self, ui, capsys):
+        files = [_af("T1"), _af("T2")]
+        with patch("builtins.input", side_effect=["a", "g", "Jazz", "x", "d"]):
             ui.review_skipped_files(files)
+        assert [af.proposed_tags.genre for af in files] == ["Jazz", "Jazz"]
+        assert [af.current_tags.genre for af in files] == [None, None]
+        assert capsys.readouterr().out.count("Skipped files") == 2
 
     def test_selects_file_and_calls_edit(self, ui):
         files = [_af()]
@@ -239,30 +238,27 @@ class TestReviewSkippedFilesUI:
 
 
 class TestReviewSkippedFilesProcessor:
-    def _proc(self, config, args, prompts):
-        return ID3Processor(config, args, prompts)
-
-    def test_skips_review_when_no_skipped_files(self, config, args, prompts):
-        proc = self._proc(config, args, prompts)
+    def test_skips_review_when_no_skipped_files(self, args, prompts):
+        proc = make_processor(args, prompts)
         proc._review_skipped_files()
         prompts.review_skipped_files.assert_not_called()
 
-    def test_calls_review_with_skipped_files(self, config, args, prompts):
-        proc = self._proc(config, args, prompts)
+    def test_calls_review_with_skipped_files(self, args, prompts):
+        proc = make_processor(args, prompts)
         af = _af()
         proc.stats.skipped_files.append(af)
         proc._review_skipped_files()
         prompts.review_skipped_files.assert_called_once_with([af])
 
-    def test_no_apply_when_no_changes_after_review(self, config, args, prompts):
-        proc = self._proc(config, args, prompts)
+    def test_no_apply_when_no_changes_after_review(self, args, prompts):
+        proc = make_processor(args, prompts)
         proc.stats.skipped_files.append(_af())  # no proposed_tags → no actual changes
         with patch.object(_finalize, "apply_tag_changes") as mock_apply:
             proc._review_skipped_files()
         mock_apply.assert_not_called()
 
-    def test_applies_tags_when_file_edited_and_confirmed(self, config, args, prompts):
-        proc = self._proc(config, args, prompts)
+    def test_applies_tags_when_file_edited_and_confirmed(self, args, prompts):
+        proc = make_processor(args, prompts)
         af = _af(with_proposed=True)  # proposed != current → has_actual_changes
         proc.stats.skipped_files.append(af)
         prompts.confirm_tag_changes.return_value = ConfirmAction.APPLY
@@ -273,8 +269,8 @@ class TestReviewSkippedFilesProcessor:
         mock_apply.assert_called_once_with(proc, [af])
         prompts.show_file_comparison.assert_called_once_with(af)
 
-    def test_no_apply_when_user_skips_confirm(self, config, args, prompts):
-        proc = self._proc(config, args, prompts)
+    def test_no_apply_when_user_skips_confirm(self, args, prompts):
+        proc = make_processor(args, prompts)
         af = _af(with_proposed=True)
         proc.stats.skipped_files.append(af)
         prompts.confirm_tag_changes.return_value = ConfirmAction.SKIP
@@ -284,8 +280,8 @@ class TestReviewSkippedFilesProcessor:
 
         mock_apply.assert_not_called()
 
-    def test_exits_on_quit(self, config, args, prompts):
-        proc = self._proc(config, args, prompts)
+    def test_exits_on_quit(self, args, prompts):
+        proc = make_processor(args, prompts)
         af = _af(with_proposed=True)
         proc.stats.skipped_files.append(af)
         prompts.confirm_tag_changes.return_value = ConfirmAction.QUIT

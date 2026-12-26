@@ -15,7 +15,7 @@ python main.py /path/to/album --dry-run
 
 ## Layout
 
-- `main.py`: CLI entry point; `config.py`: credentials from `.env`
+- `main.py`: CLI entry point, builds the clients; `config.py`: credentials from `.env`
 - `processor/`: orchestration (`dispatch`, `matching`, `finalize`, `cue`, `split`, `sync`)
 - `id3_handler/`: tag reading and writing, one handler per format in `tag_handlers/`
 - `folder_manager/`: disc detection, naming, renames

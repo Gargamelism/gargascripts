@@ -1,6 +1,7 @@
 """Display-only methods for InteractivePrompts."""
 
 import sys
+from enum import StrEnum
 from pathlib import Path
 from typing import List, Optional
 
@@ -13,11 +14,30 @@ from models import (
     ProcessingStats,
 )
 
+RULE_WIDTH = 60
+LABEL_WIDTH = 14
+VALUE_WIDTH = 22
+TRUNCATE_LEN = 40
+ELLIPSIS = "..."
+MAX_UNPARSED_SHOWN = 5
+MAX_GENRES_SHOWN = 3
+PROGRESS_BAR_WIDTH = 30
+MAX_SUMMARY_ITEMS = 10
+
+
+class CandidateMenuKey(StrEnum):
+    """Keys of the candidate menu, in the order the prompt lists them."""
+
+    MANUAL_URL = "u"
+    MANUAL = "m"
+    SKIP = "s"
+    QUIT = "q"
+
 
 def show_file_comparison(ui, audio_file: AudioFile) -> None:
     filename = audio_file.display_name
     print(f"\n{ui._c('bold', 'File:')} {filename}")
-    print("-" * 60)
+    print("-" * RULE_WIDTH)
 
     current = audio_file.current_tags
     proposed = audio_file.proposed_tags
@@ -53,10 +73,11 @@ def show_file_comparison(ui, audio_file: AudioFile) -> None:
         ("Genre", current.genre, proposed.genre if proposed else None),
     ]
 
-    print(f"{'Field':<14} {'Current':<22} {'Proposed':<22}")
-    print(f"{'=' * 14} {'=' * 22} {'=' * 22}")
+    print(
+        f"{'Field':<{LABEL_WIDTH}} {'Current':<{VALUE_WIDTH}} {'Proposed':<{VALUE_WIDTH}}"
+    )
+    print(f"{'=' * LABEL_WIDTH} {'=' * VALUE_WIDTH} {'=' * VALUE_WIDTH}")
 
-    TRUNCATE_LEN = 40
     for field, curr, prop in fields:
         curr_str = str(curr) if curr else ui._c("dim", "(empty)")
         if prop is None:
@@ -66,10 +87,12 @@ def show_file_comparison(ui, audio_file: AudioFile) -> None:
         else:
             prop_str = str(prop)
         if len(curr_str) > TRUNCATE_LEN:
-            curr_str = curr_str[: TRUNCATE_LEN - 3] + "..."
+            curr_str = curr_str[: TRUNCATE_LEN - len(ELLIPSIS)] + ELLIPSIS
         if len(prop_str) > TRUNCATE_LEN:
-            prop_str = prop_str[: TRUNCATE_LEN - 3] + "..."
-        print(f"{field:<14} {curr_str:<22} {prop_str:<22}")
+            prop_str = prop_str[: TRUNCATE_LEN - len(ELLIPSIS)] + ELLIPSIS
+        print(
+            f"{field:<{LABEL_WIDTH}} {curr_str:<{VALUE_WIDTH}} {prop_str:<{VALUE_WIDTH}}"
+        )
 
 
 def show_acr_result(ui, result: ACRCloudResult) -> None:
@@ -88,7 +111,7 @@ def show_discogs_candidates(
         return 0
 
     print(f"\n{ui._c('cyan', 'Discogs Search Results:')}")
-    print("-" * 60)
+    print("-" * RULE_WIDTH)
 
     for i, release in enumerate(releases, 1):
         artists = ", ".join(release.artists)
@@ -98,33 +121,35 @@ def show_discogs_candidates(
         print(f"      Tracks: {len(release.tracklist)}, Discs: {release.total_discs}")
         if release.unparsed_positions:
             unparsed = release.unparsed_positions
-            shown = ", ".join(p or '""' for p in unparsed[:5])
-            more = "…" if len(unparsed) > 5 else ""
+            shown = ", ".join(p or '""' for p in unparsed[:MAX_UNPARSED_SHOWN])
+            more = "…" if len(unparsed) > MAX_UNPARSED_SHOWN else ""
             print(
                 f"      {ui._c('yellow', f'⚠ Unparsed positions ({len(unparsed)}): {shown}{more}')}"
             )
         if release.genres:
-            print(f"      Genres: {', '.join(release.genres[:3])}")
+            print(f"      Genres: {', '.join(release.genres[:MAX_GENRES_SHOWN])}")
         print(f"      {ui._c('dim', discogs_url)}")
         print()
 
-    print("  [u] Enter Discogs URL/ID manually")
-    print("  [m] Enter metadata manually")
-    print("  [s] Skip this file")
-    print("  [q] Quit processing")
+    print(f"  [{CandidateMenuKey.MANUAL_URL}] Enter Discogs URL/ID manually")
+    print(f"  [{CandidateMenuKey.MANUAL}] Enter metadata manually")
+    print(f"  [{CandidateMenuKey.SKIP}] Skip this file")
+    print(f"  [{CandidateMenuKey.QUIT}] Quit processing")
 
+    keys = "/".join(CandidateMenuKey)
     while True:
         choice = read_line(
-            f"\n{ui._c('bold', f'Select release [1-{len(releases)}/u/m/s/q]: ')} "
+            f"\n{ui._c('bold', f'Select release [1-{len(releases)}/{keys}]: ')} "
         ).strip()
-        if choice.lower() == "s":
-            return DiscogsCandidateAction.SKIP
-        if choice.lower() == "q":
-            sys.exit(0)
-        if choice.lower() == "u":
-            return DiscogsCandidateAction.MANUAL_URL
-        if choice.lower() == "m":
-            return DiscogsCandidateAction.MANUAL
+        match choice.lower():
+            case CandidateMenuKey.SKIP:
+                return DiscogsCandidateAction.SKIP
+            case CandidateMenuKey.QUIT:
+                sys.exit(0)
+            case CandidateMenuKey.MANUAL_URL:
+                return DiscogsCandidateAction.MANUAL_URL
+            case CandidateMenuKey.MANUAL:
+                return DiscogsCandidateAction.MANUAL
         try:
             idx = int(choice)
             if 1 <= idx <= len(releases):
@@ -142,9 +167,8 @@ def show_file_rename(ui, current_name: str, new_name: str) -> None:
 def show_progress(ui, current: int, total: int, message: str = "") -> None:
     if ui.quiet:
         return
-    bar_width = 30
-    filled = int(bar_width * current / total) if total > 0 else 0
-    bar = "=" * filled + "-" * (bar_width - filled)
+    filled = int(PROGRESS_BAR_WIDTH * current / total) if total > 0 else 0
+    bar = "=" * filled + "-" * (PROGRESS_BAR_WIDTH - filled)
     pct = (current / total * 100) if total > 0 else 0
     print(
         f"\r[{bar}] {pct:5.1f}% ({current}/{total}) {message}\033[K", end="", flush=True
@@ -154,9 +178,9 @@ def show_progress(ui, current: int, total: int, message: str = "") -> None:
 
 
 def show_summary(ui, stats: ProcessingStats) -> None:
-    print(f"\n{ui._c('bold', '=' * 60)}")
+    print(f"\n{ui._c('bold', '=' * RULE_WIDTH)}")
     print(f"{ui._c('bold', 'Processing Summary')}")
-    print("=" * 60)
+    print("=" * RULE_WIDTH)
     print(f"Files processed:     {stats.total_files}")
     print(f"Tags updated:        {ui._c('green', str(stats.tags_updated))}")
     print(f"Files skipped:       {stats.files_skipped}")
@@ -167,16 +191,16 @@ def show_summary(ui, stats: ProcessingStats) -> None:
         print(
             f"\n{ui._c('yellow', f'Malformed files ({len(stats.malformed_files)}):')}"
         )
-        for malformed in stats.malformed_files[:10]:
+        for malformed in stats.malformed_files[:MAX_SUMMARY_ITEMS]:
             print(f"  - {Path(malformed).name}")
-        if len(stats.malformed_files) > 10:
-            print(f"  ... and {len(stats.malformed_files) - 10} more")
+        if len(stats.malformed_files) > MAX_SUMMARY_ITEMS:
+            print(f"  ... and {len(stats.malformed_files) - MAX_SUMMARY_ITEMS} more")
     if stats.errors:
         print(f"\n{ui._c('red', 'Errors:')}")
-        for error in stats.errors[:10]:
+        for error in stats.errors[:MAX_SUMMARY_ITEMS]:
             print(f"  - {error}")
-        if len(stats.errors) > 10:
-            print(f"  ... and {len(stats.errors) - 10} more errors")
+        if len(stats.errors) > MAX_SUMMARY_ITEMS:
+            print(f"  ... and {len(stats.errors) - MAX_SUMMARY_ITEMS} more errors")
 
 
 def show_folder_status(
