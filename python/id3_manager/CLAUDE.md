@@ -24,7 +24,7 @@ python main.py /path/to/album --dry-run
 - `interactive/`: prompts and display
 - `onedrive_sync/`: rclone wrapper
 - `models.py`: shared dataclasses and enums
-- `plans/`: past design docs; history, not current behavior
+- `plans/`: design docs, pending and past; not a reference for current behavior
 
 ## Coding standards
 
@@ -32,6 +32,10 @@ python main.py /path/to/album --dry-run
 - No magic strings or numbers: always use a named constant, an `Enum`/`StrEnum`, or a `Literal` type. Shared enums go in `models.py`.
 - Prefer dependency injection: pass collaborators in through the constructor or as parameters, typed as a `Protocol` where implementations vary (e.g. `RemoteSync`), instead of creating them inside.
 - Always add appropriate test coverage in `tests/` for new or changed behavior, including failure paths. Mock network and rclone calls.
+
+## Plans
+
+Write every plan to `plans/YYYYMMDD-short-kebab-title.md` (e.g. `plans/20261225-flac-cue-virtual-tracks.md`) so it can be reviewed offline. Keep that file up to date when the plan changes.
 
 ## Conventions and traps
 
