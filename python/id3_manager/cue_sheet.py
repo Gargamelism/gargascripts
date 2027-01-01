@@ -8,11 +8,13 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
-from models import TrackMetadata
+from models import AudioFormat, TrackMetadata
+from utils import SECONDS_PER_MINUTE
 
 logger = logging.getLogger(__name__)
 
-SECONDS_PER_MINUTE = 60
+CUE_EXTENSION = ".cue"
+MIN_CUE_TRACKS = 2  # fewer than this is not an album image
 FRAMES_PER_SECOND = 75
 _DATA_TRACK = -1  # section of lines that belong to a non-audio track
 _INDEX_POSITION_RE = re.compile(r"(\d+):(\d{1,2}):(\d{1,2})")
@@ -348,8 +350,10 @@ def find_images(folder_path: str) -> List[Tuple[CueSheet, str]]:
     if not folder.is_dir():
         return []
     entries = sorted(p for p in folder.iterdir() if p.is_file())
-    cues = [p for p in entries if p.suffix.lower() == ".cue"]
-    flac_paths = [str(p) for p in entries if p.suffix.lower() == ".flac"]
+    cues = [p for p in entries if p.suffix.lower() == CUE_EXTENSION]
+    flac_paths = [
+        str(p) for p in entries if p.suffix.lower() == AudioFormat.FLAC.extension
+    ]
 
     images: List[Tuple[CueSheet, str]] = []
     claimed = set()
@@ -359,7 +363,7 @@ def find_images(folder_path: str) -> List[Tuple[CueSheet, str]]:
         except ValueError as e:
             logger.warning(f"Skipping cue {cue.name}: {e}")
             continue
-        if not sheet.is_single_image or len(sheet.tracks) < 2:
+        if not sheet.is_single_image or len(sheet.tracks) < MIN_CUE_TRACKS:
             continue
         flac_path = resolve_image_path(sheet, flac_paths)
         if flac_path is None or flac_path in claimed:

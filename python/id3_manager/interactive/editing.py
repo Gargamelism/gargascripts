@@ -1,10 +1,21 @@
 """Editing dialogs for InteractivePrompts."""
 
 import dataclasses
+from enum import StrEnum
 from typing import List
 
 from .line_input import read_line
-from models import AudioFile, CollisionMap
+from models import AudioFile, CollisionMap, EditBase
+
+CANCEL_KEY = "c"
+DONE_KEY = "x"
+
+
+class SkippedMenuKey(StrEnum):
+    """Keys of the skipped-files menu, in the order the prompt lists them."""
+
+    ALBUM = "a"
+    DONE = "d"
 
 
 def handle_edit_track(ui, audio_files: List[AudioFile]) -> None:
@@ -19,15 +30,15 @@ def handle_edit_track(ui, audio_files: List[AudioFile]) -> None:
         title = af.proposed_tags.title if af.proposed_tags else "(no proposed tags)"
         print(f"  [{i}] {filename}")
         print(f"      Proposed title: {title}")
-    print("  [c] Cancel")
+    print(f"  [{CANCEL_KEY}] Cancel")
 
     while True:
         choice = (
-            read_line(f"\n{ui._c('bold', f'Select track [1-{len(editable_files)}/c]: ')} ")
+            read_line(f"\n{ui._c('bold', f'Select track [1-{len(editable_files)}/{CANCEL_KEY}]: ')} ")
             .strip()
             .lower()
         )
-        if choice == "c":
+        if choice == CANCEL_KEY:
             return
         try:
             idx = int(choice)
@@ -48,15 +59,15 @@ def edit_collision_files(ui, collisions: CollisionMap) -> None:
         print(
             f"  [{i}] {af.display_name}  ->  track {tags.track_number}, {tags.title}"
         )
-    print("  [c] Cancel (back to collision menu)")
+    print(f"  [{CANCEL_KEY}] Cancel (back to collision menu)")
 
     while True:
         choice = (
-            read_line(f"\n{ui._c('bold', f'Select file [1-{len(files)}/c]: ')} ")
+            read_line(f"\n{ui._c('bold', f'Select file [1-{len(files)}/{CANCEL_KEY}]: ')} ")
             .strip()
             .lower()
         )
-        if choice == "c":
+        if choice == CANCEL_KEY:
             return
         try:
             idx = int(choice)
@@ -96,10 +107,10 @@ def handle_edit_album(ui, audio_files: List[AudioFile]) -> None:
             value = getattr(ref, attr_name)
             value_str = str(value) if value is not None else ui._c("dim", "(empty)")
             print(f"  [{key}] {display_name}: {value_str}")
-        print("  [x] Done")
+        print(f"  [{DONE_KEY}] Done")
 
         choice = read_line(f"\n{ui._c('bold', 'Select field to edit: ')} ").strip()
-        if choice == "x":
+        if choice == DONE_KEY:
             return
         if choice not in fields:
             print(ui._c("red", "Invalid selection. Try again."))
@@ -134,6 +145,7 @@ def handle_edit_album(ui, audio_files: List[AudioFile]) -> None:
 
 
 def review_skipped_files(ui, skipped_files: List[AudioFile]) -> None:
+    keys = "/".join(SkippedMenuKey)
     while True:
         print(
             f"\n{ui._c('cyan', f'Skipped files ({len(skipped_files)}) — select to edit:')}"
@@ -144,22 +156,23 @@ def review_skipped_files(ui, skipped_files: List[AudioFile]) -> None:
             title = tags.title or ui._c("dim", "(no title)")
             artist = tags.artist or ui._c("dim", "(no artist)")
             print(f"  [{i}] {filename}  —  {artist} / {title}")
-        print("  [a] Edit album (apply a field to all files)")
-        print("  [d] Done")
+        print(f"  [{SkippedMenuKey.ALBUM}] Edit album (apply a field to all files)")
+        print(f"  [{SkippedMenuKey.DONE}] Done")
 
         choice = (
-            read_line(f"\n{ui._c('bold', f'Select file [1-{len(skipped_files)}/a/d]: ')} ")
+            read_line(f"\n{ui._c('bold', f'Select file [1-{len(skipped_files)}/{keys}]: ')} ")
             .strip()
             .lower()
         )
-        if choice == "d":
-            return
-        if choice == "a":
-            for af in skipped_files:
-                if af.proposed_tags is None:
-                    af.proposed_tags = dataclasses.replace(af.current_tags)
-            ui._handle_edit_album(skipped_files)
-            continue
+        match choice:
+            case SkippedMenuKey.DONE:
+                return
+            case SkippedMenuKey.ALBUM:
+                for af in skipped_files:
+                    if af.proposed_tags is None:
+                        af.proposed_tags = dataclasses.replace(af.current_tags)
+                ui._handle_edit_album(skipped_files)
+                continue
         try:
             idx = int(choice)
             if 1 <= idx <= len(skipped_files):
@@ -194,14 +207,14 @@ def edit_track_fields(ui, audio_file: AudioFile) -> None:
         base = ui._prompt_choice(
             "Edit based on [i]dentification / [e]xisting tags:",
             {
-                "i": "identification",
-                "identification": "identification",
-                "e": "existing",
-                "existing": "existing",
+                "i": EditBase.IDENTIFICATION,
+                "identification": EditBase.IDENTIFICATION,
+                "e": EditBase.EXISTING,
+                "existing": EditBase.EXISTING,
             },
-            default="identification",
+            default=EditBase.IDENTIFICATION,
         )
-        if base == "existing":
+        if base == EditBase.EXISTING:
             for f in dataclasses.fields(proposed):
                 setattr(proposed, f.name, getattr(current, f.name))
 
@@ -225,10 +238,10 @@ def edit_track_fields(ui, audio_file: AudioFile) -> None:
             value = getattr(proposed, attr_name)
             value_str = str(value) if value is not None else ui._c("dim", "(empty)")
             print(f"  [{key}] {display_name}: {value_str}")
-        print("  [x] Done editing this track")
+        print(f"  [{DONE_KEY}] Done editing this track")
 
         choice = read_line(f"\n{ui._c('bold', 'Select field to edit: ')} ").strip()
-        if choice == "x":
+        if choice == DONE_KEY:
             return
         if choice not in fields:
             print(ui._c("red", "Invalid selection. Try again."))

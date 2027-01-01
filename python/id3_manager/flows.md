@@ -5,7 +5,7 @@ flowchart TD
     CLI["main.py\nCLI / argparse"] --> SyncOnly{--sync-only?}
     SyncOnly -->|yes| SyncExit["OneDriveSync.sync_folder(path)\nthen exit"]
     SyncOnly -->|no| Config["load_config() + validate_config()"]
-    Config --> Init["ID3Processor.__init__\nID3Handler · FolderManager\nACRCloudClient · DiscogsClient\nOneDriveSync (if --mirror-onedrive)"]
+    Config --> Init["main.py builds the collaborators:\nID3Handler · FolderManager\nACRCloudClient · DiscogsClient (None = lookup off)\nOneDriveSync (if --mirror-onedrive)\nthen passes them to ID3Processor"]
     Init --> Process["processor.process(path)"]
 
     Process --> PathType{Path type?}
@@ -44,7 +44,7 @@ flowchart TD
     ACR -->|no| ACRCloud["ACRCloudClient.recognize()\nfingerprint match"]
     ACR -->|yes| DiscogsStep
     ACRCloud --> DiscogsStep{--skip-discogs?}
-    DiscogsStep -->|no| DiscogsSearch["DiscogsClient.search_release()\nmatch track from release"]
+    DiscogsStep -->|no| DiscogsSearch["DiscogsClient.find_best_release()\nmatch track from release"]
     DiscogsStep -->|yes| ProposeTags
     DiscogsSearch --> ProposeTags["populate proposed_tags\non AudioFile"]
     ProposeTags --> MoreFiles{More files?}

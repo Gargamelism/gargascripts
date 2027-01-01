@@ -2,11 +2,11 @@
 
 import dataclasses
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import Enum, StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, NamedTuple, Optional
 
-from utils import file_needs_rename
+from utils import SECONDS_PER_MINUTE, file_needs_rename
 
 if TYPE_CHECKING:
     from cue_sheet import CueSheet, CueTrack
@@ -24,6 +24,11 @@ class AudioFormat(str, Enum):
 
     def __str__(self) -> str:
         return self.value
+
+    @property
+    def extension(self) -> str:
+        """File extension including the dot."""
+        return f".{self.value}"
 
 
 class TagStatus(Enum):
@@ -78,6 +83,24 @@ class TrackNotInReleaseAction(Enum):
 class DiscogsCandidateAction(Enum):
     MANUAL_URL = "manual_url"
     MANUAL = "manual"
+    SKIP = "skip"
+
+
+class ForceOverrideAction(StrEnum):
+    ACCEPT = "accept"
+    EDIT = "edit"
+    DECLINE = "decline"
+
+
+class EditBase(StrEnum):
+    """Which tags the track editor starts from when they conflict."""
+
+    IDENTIFICATION = "identification"
+    EXISTING = "existing"
+
+
+class MissingFieldsAction(StrEnum):
+    EDIT = "edit"
     SKIP = "skip"
 
 
@@ -246,7 +269,7 @@ class AudioFile:
         name = Path(self.file_path).name
         if not self.cue_track:
             return name
-        minutes, seconds = divmod(int(self.cue_track.start_sec), 60)
+        minutes, seconds = divmod(int(self.cue_track.start_sec), SECONDS_PER_MINUTE)
         return f"{name} [{self.cue_track.number:02d} @ {minutes:02d}:{seconds:02d}]"
 
     @property

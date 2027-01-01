@@ -8,6 +8,7 @@ from .line_input import read_line
 from models import (
     ACRCloudResult,
     TrackMetadata,
+    MissingFieldsAction,
     NoACRMatchAction,
     NoDiscogsMatchAction,
     TrackNotInReleaseAction,
@@ -161,8 +162,11 @@ def prompt_missing_fields(
         print("  [1] Enter missing values")
         print("  [2] Skip this file")
 
-        choice = ui._prompt_choice("Select option:", {"1": "edit", "2": "skip"})
-        if choice == "skip":
+        choice = ui._prompt_choice(
+            "Select option:",
+            {"1": MissingFieldsAction.EDIT, "2": MissingFieldsAction.SKIP},
+        )
+        if choice == MissingFieldsAction.SKIP:
             return None
 
         print(f"\n{ui._c('cyan', 'Enter missing values:')}")

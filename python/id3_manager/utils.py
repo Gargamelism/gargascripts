@@ -7,6 +7,9 @@ from typing import Optional, TYPE_CHECKING
 if TYPE_CHECKING:
     from models import TrackMetadata
 
+UNICODE_FORM = "NFC"
+SECONDS_PER_MINUTE = 60
+
 
 def sanitize_filename(s: str) -> str:
     """Sanitize a string for use in filenames."""

@@ -16,7 +16,9 @@ class CommitResult:
     """Result of FolderManager.commit and the 4 public rename/move methods.
 
     On success, `message` is the destination path string. On failure, it's an error description.
+    `unchanged` means the name was already correct, so nothing was renamed.
     """
 
     success: bool
     message: str
+    unchanged: bool = False

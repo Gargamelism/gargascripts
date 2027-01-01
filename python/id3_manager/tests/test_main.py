@@ -9,7 +9,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from main import ID3Processor, build_parser
+from discogs_client import DiscogsClient
+from main import build_acr_client, build_discogs_client, build_parser
 from models import (
     AudioFile,
     TrackMetadata,
@@ -20,6 +21,7 @@ from models import (
     TrackNotInReleaseAction,
 )
 from sync_results import CommitResult, RcloneResult
+from tests.helpers import make_processor
 
 
 @pytest.fixture
@@ -212,56 +214,60 @@ class TestBuildParser:
         assert args.quiet is True
 
 
+class TestBuildClients:
+    """Tests for build_acr_client and build_discogs_client."""
+
+    def test_creates_acr_client_when_configured(self, mock_config, mock_args):
+        with (
+            patch("main.ACRCloudClient") as client_cls,
+            patch("main.LibrosaHandler") as handler_cls,
+        ):
+            client = build_acr_client(mock_config, mock_args)
+
+        client_cls.assert_called_once_with(
+            "test.host", "test_key", "test_secret", handler_cls.return_value
+        )
+        assert client is client_cls.return_value
+
+    def test_no_acr_client_when_skip_acr(self, mock_config, mock_args):
+        mock_args.skip_acr = True
+        assert build_acr_client(mock_config, mock_args) is None
+
+    def test_no_acr_client_when_no_host(self, mock_args):
+        assert build_acr_client({"discogs_user_token": "token"}, mock_args) is None
+
+    def test_creates_discogs_client_when_configured(self, mock_config, mock_args):
+        client = build_discogs_client(mock_config, mock_args)
+        assert isinstance(client, DiscogsClient)
+        assert client.user_token == "test_token"
+
+    def test_no_discogs_client_when_skip_discogs(self, mock_config, mock_args):
+        mock_args.skip_discogs = True
+        assert build_discogs_client(mock_config, mock_args) is None
+
+
 class TestID3ProcessorInitialization:
     """Tests for ID3Processor initialization."""
 
-    def test_creates_id3_handler(self, mock_config, mock_args, mock_prompts):
-        """Should create ID3Handler."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
-        assert processor.id3_handler is not None
+    def test_uses_injected_collaborators(self, mock_args, mock_prompts):
+        """Injected objects are stored as is, even with --skip-*."""
+        mock_args.skip_acr = mock_args.skip_discogs = True
+        injected = {
+            name: Mock()
+            for name in (
+                "id3_handler",
+                "folder_manager",
+                "acr_client",
+                "discogs_client",
+            )
+        }
+        processor = make_processor(mock_args, mock_prompts, **injected)
+        for name, collaborator in injected.items():
+            assert getattr(processor, name) is collaborator
 
-    def test_creates_folder_manager(self, mock_config, mock_args, mock_prompts):
-        """Should create FolderManager."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
-        assert processor.folder_manager is not None
-
-    def test_creates_acr_client_when_configured(
-        self, mock_config, mock_args, mock_prompts
-    ):
-        """Should create ACRCloudClient when credentials present."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
-        assert processor.acr_client is not None
-
-    def test_no_acr_client_when_skip_acr(self, mock_config, mock_args, mock_prompts):
-        """Should not create ACRCloudClient when --skip-acr."""
-        mock_args.skip_acr = True
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
-        assert processor.acr_client is None
-
-    def test_no_acr_client_when_no_host(self, mock_args, mock_prompts):
-        """Should not create ACRCloudClient when host not configured."""
-        config = {"discogs_user_token": "token"}
-        processor = ID3Processor(config, mock_args, mock_prompts)
-        assert processor.acr_client is None
-
-    def test_creates_discogs_client_when_configured(
-        self, mock_config, mock_args, mock_prompts
-    ):
-        """Should create DiscogsClient when token present."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
-        assert processor.discogs_client is not None
-
-    def test_no_discogs_client_when_skip_discogs(
-        self, mock_config, mock_args, mock_prompts
-    ):
-        """Should not create DiscogsClient when --skip-discogs."""
-        mock_args.skip_discogs = True
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
-        assert processor.discogs_client is None
-
-    def test_initializes_stats(self, mock_config, mock_args, mock_prompts):
+    def test_initializes_stats(self, mock_args, mock_prompts):
         """Should initialize processing stats."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         assert processor.stats is not None
         assert processor.stats.total_files == 0
 
@@ -269,9 +275,9 @@ class TestID3ProcessorInitialization:
 class TestMatchTrackFromCachedRelease:
     """Tests for _match_track_from_cached_release method."""
 
-    def test_matches_track_by_acr_title(self, mock_config, mock_args, mock_prompts):
+    def test_matches_track_by_acr_title(self, mock_args, mock_prompts):
         """Should match track using ACRCloud title."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
 
         # Setup mock release and track
         release = DiscogsRelease(
@@ -307,9 +313,9 @@ class TestMatchTrackFromCachedRelease:
         assert af.proposed_tags is not None
         assert af.proposed_tags.title == "Test Song"
 
-    def test_returns_false_when_no_match(self, mock_config, mock_args, mock_prompts):
+    def test_returns_false_when_no_match(self, mock_args, mock_prompts):
         """Should return False when track doesn't match."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
 
         release = DiscogsRelease(
             release_id=123,
@@ -340,11 +346,10 @@ class TestMatchTrackFromCachedRelease:
 class TestProcessSingleFileObj:
     """Tests for _process_single_file_obj method."""
 
-    def test_skips_complete_files_without_force(
-        self, mock_config, mock_args, mock_prompts
-    ):
+    def test_skips_complete_files_without_force(self, mock_args, mock_prompts):
         """Should skip files with complete tags when not forcing."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        acr_client = Mock()
+        processor = make_processor(mock_args, mock_prompts, acr_client=acr_client)
 
         af = AudioFile(
             file_path="/test/song.mp3",
@@ -362,14 +367,13 @@ class TestProcessSingleFileObj:
         # Should return None (no release selected) and not modify file
         assert result is None
         assert af.proposed_tags is None
+        acr_client.recognize_with_retry.assert_not_called()
 
-    def test_processes_complete_files_with_force(
-        self, mock_config, mock_args, mock_prompts
-    ):
+    def test_processes_complete_files_with_force(self, mock_args, mock_prompts):
         """Should process files with complete tags when forcing."""
         mock_args.force = True
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.acr_client = Mock()
         processor.acr_client.recognize_with_retry = Mock(return_value=None)
 
@@ -392,11 +396,11 @@ class TestProcessSingleFileObj:
 class TestApplyTagChanges:
     """Tests for _apply_tag_changes method."""
 
-    def test_dry_run_does_not_write_tags(self, mock_config, mock_args, mock_prompts):
+    def test_dry_run_does_not_write_tags(self, mock_args, mock_prompts):
         """Should not write tags in dry-run mode."""
         mock_args.dry_run = True
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.id3_handler = Mock()
         processor.id3_handler.write_tags = Mock(return_value=True)
 
@@ -412,9 +416,9 @@ class TestApplyTagChanges:
         # Should not call write_tags
         processor.id3_handler.write_tags.assert_not_called()
 
-    def test_writes_tags_when_not_dry_run(self, mock_config, mock_args, mock_prompts):
+    def test_writes_tags_when_not_dry_run(self, mock_args, mock_prompts):
         """Should write tags when not in dry-run mode."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.id3_handler = Mock()
         processor.id3_handler.write_tags = Mock(return_value=True)
         processor.folder_manager = Mock()
@@ -434,9 +438,9 @@ class TestApplyTagChanges:
         processor.id3_handler.write_tags.assert_called_once()
         assert processor.stats.tags_updated == 1
 
-    def test_records_error_on_write_failure(self, mock_config, mock_args, mock_prompts):
+    def test_records_error_on_write_failure(self, mock_args, mock_prompts):
         """Should record error when tag writing fails."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.id3_handler = Mock()
         processor.id3_handler.write_tags = Mock(return_value=False)
         processor.folder_manager = Mock()
@@ -459,11 +463,11 @@ class TestApplyTagChanges:
 class TestHandleFileRenames:
     """Tests for _handle_file_renames method."""
 
-    def test_skips_when_disabled(self, mock_config, mock_args, mock_prompts):
+    def test_skips_when_disabled(self, mock_args, mock_prompts):
         """Should not rename files when no_file_rename is True."""
         mock_args.no_file_rename = True
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.folder_manager = Mock()
         processor.folder_manager.should_rename_file = Mock(return_value=True)
 
@@ -485,11 +489,9 @@ class TestHandleFileRenames:
         # should_rename_file should not be called because no_file_rename is True
         processor.folder_manager.should_rename_file.assert_not_called()
 
-    def test_skips_files_that_dont_need_rename(
-        self, mock_config, mock_args, mock_prompts
-    ):
+    def test_skips_files_that_dont_need_rename(self, mock_args, mock_prompts):
         """Should skip files that already have correct names."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.id3_handler = Mock()
         processor.id3_handler.write_tags = Mock(return_value=True)
         processor.folder_manager = Mock()
@@ -518,16 +520,14 @@ class TestHandleFileRenames:
 class TestDiscoverAudioFiles:
     """Tests for _discover_audio_files method."""
 
-    def test_sorts_by_track_number(
-        self, mock_config, mock_args, mock_prompts, tmp_path
-    ):
+    def test_sorts_by_track_number(self, mock_args, mock_prompts, tmp_path):
         """Should sort files by disc number then track number."""
         # Create temp audio files
         (tmp_path / "track3.mp3").touch()
         (tmp_path / "track1.mp3").touch()
         (tmp_path / "track2.mp3").touch()
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.id3_handler = Mock()
 
         # Return different track numbers for each file
@@ -553,10 +553,10 @@ class TestSearchAndMatchDiscogs:
     """Tests for _search_and_match_discogs method."""
 
     def test_retry_with_modified_query_when_no_matchable_releases(
-        self, mock_config, mock_args, mock_prompts
+        self, mock_args, mock_prompts
     ):
         """Should retry search with modified query when releases found but none match track."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
 
         # Create releases - first search returns releases but none match the track
         release_no_match = DiscogsRelease(
@@ -637,10 +637,10 @@ class TestSearchAndMatchDiscogs:
         assert result == release_with_match
 
     def test_retry_loops_back_to_menu_when_still_no_matchable_releases(
-        self, mock_config, mock_args, mock_prompts
+        self, mock_args, mock_prompts
     ):
         """Should show menu again if retry with modified query still finds no matchable releases."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
 
         release = DiscogsRelease(
             release_id=123,
@@ -697,11 +697,9 @@ class TestSearchAndMatchDiscogs:
         # Should return None since user skipped
         assert result is None
 
-    def test_retry_then_manual_url_after_no_matches(
-        self, mock_config, mock_args, mock_prompts
-    ):
+    def test_retry_then_manual_url_after_no_matches(self, mock_args, mock_prompts):
         """Should allow manual URL entry after retry finds no matchable releases."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
 
         release_no_match = DiscogsRelease(
             release_id=123,
@@ -782,20 +780,16 @@ class TestSearchAndMatchDiscogs:
 class TestFilterFoldersFromStart:
     """Tests for _filter_folders_from_start method."""
 
-    def test_returns_all_folders_when_start_at_is_none(
-        self, mock_config, mock_args, mock_prompts
-    ):
+    def test_returns_all_folders_when_start_at_is_none(self, mock_args, mock_prompts):
         """Should return all folders when start_at is None."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         folders = ["/path/a", "/path/b", "/path/c"]
 
         result = processor._filter_folders_from_start(folders, None)
 
         assert result == folders
 
-    def test_returns_folders_from_start_point(
-        self, mock_config, mock_args, mock_prompts, tmp_path
-    ):
+    def test_returns_folders_from_start_point(self, mock_args, mock_prompts, tmp_path):
         """Should skip folders before start_at and return the rest."""
         # Create real folders so Path.resolve() works
         folder_a = tmp_path / "2020 - Album A"
@@ -805,7 +799,7 @@ class TestFilterFoldersFromStart:
         folder_b.mkdir()
         folder_c.mkdir()
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         folders = [str(folder_a), str(folder_b), str(folder_c)]
         start_at = folder_b
 
@@ -816,7 +810,7 @@ class TestFilterFoldersFromStart:
         assert result[1] == str(folder_c)
 
     def test_returns_empty_list_when_start_at_not_found(
-        self, mock_config, mock_args, mock_prompts, tmp_path
+        self, mock_args, mock_prompts, tmp_path
     ):
         """Should return empty list when start_at folder is not in the list."""
         folder_a = tmp_path / "a"
@@ -825,7 +819,7 @@ class TestFilterFoldersFromStart:
         folder_a.mkdir()
         folder_b.mkdir()
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         folders = [str(folder_a), str(folder_b)]
         start_at = folder_nonexistent
 
@@ -836,7 +830,7 @@ class TestFilterFoldersFromStart:
         assert "not found" in mock_prompts.print.call_args[0][0].lower()
 
     def test_returns_all_when_start_at_is_first_folder(
-        self, mock_config, mock_args, mock_prompts, tmp_path
+        self, mock_args, mock_prompts, tmp_path
     ):
         """Should return all folders when start_at is the first folder."""
         folder_a = tmp_path / "a"
@@ -846,7 +840,7 @@ class TestFilterFoldersFromStart:
         folder_b.mkdir()
         folder_c.mkdir()
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         folders = [str(folder_a), str(folder_b), str(folder_c)]
         start_at = folder_a
 
@@ -857,7 +851,7 @@ class TestFilterFoldersFromStart:
         mock_prompts.print.assert_not_called()
 
     def test_returns_only_last_when_start_at_is_last_folder(
-        self, mock_config, mock_args, mock_prompts, tmp_path
+        self, mock_args, mock_prompts, tmp_path
     ):
         """Should return only last folder when start_at is the last one."""
         folder_a = tmp_path / "a"
@@ -867,7 +861,7 @@ class TestFilterFoldersFromStart:
         folder_b.mkdir()
         folder_c.mkdir()
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         folders = [str(folder_a), str(folder_b), str(folder_c)]
         start_at = folder_c
 
@@ -877,9 +871,7 @@ class TestFilterFoldersFromStart:
         mock_prompts.print.assert_called_once()
         assert "2 folder" in mock_prompts.print.call_args[0][0].lower()
 
-    def test_prints_skip_count_when_skipping(
-        self, mock_config, mock_args, mock_prompts, tmp_path
-    ):
+    def test_prints_skip_count_when_skipping(self, mock_args, mock_prompts, tmp_path):
         """Should print how many folders are being skipped."""
         folder_a = tmp_path / "a"
         folder_b = tmp_path / "b"
@@ -890,7 +882,7 @@ class TestFilterFoldersFromStart:
         folder_c.mkdir()
         folder_d.mkdir()
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         folders = [str(folder_a), str(folder_b), str(folder_c), str(folder_d)]
         start_at = folder_c
 
@@ -921,15 +913,13 @@ class TestBuildParserStartAt:
 class TestRenameOnly:
     """Tests for --rename-only mode."""
 
-    def test_rename_only_skips_tag_processing(
-        self, mock_config, mock_args, mock_prompts, tmp_path
-    ):
+    def test_rename_only_skips_tag_processing(self, mock_args, mock_prompts, tmp_path):
         """Should skip ACRCloud/Discogs and only rename files."""
         mock_args.rename_only = True
         mock_args.skip_acr = True
         mock_args.skip_discogs = True
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.folder_manager = Mock()
         processor.folder_manager.detect_multi_disc_structure = Mock(return_value=[])
         processor.folder_manager.should_rename_file = Mock(return_value=True)
@@ -967,15 +957,13 @@ class TestRenameOnly:
         # Should have called rename
         processor.folder_manager.rename_audio_file.assert_called_once()
 
-    def test_rename_only_single_file_skips_tags(
-        self, mock_config, mock_args, mock_prompts
-    ):
+    def test_rename_only_single_file_skips_tags(self, mock_args, mock_prompts):
         """Should skip tag processing for single file in rename-only mode."""
         mock_args.rename_only = True
         mock_args.skip_acr = True
         mock_args.skip_discogs = True
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.id3_handler = Mock()
         processor.id3_handler.read_tags = Mock(
             return_value=TrackMetadata(
@@ -1012,14 +1000,14 @@ class TestEditOnly:
     """Tests for --edit-only mode."""
 
     def test_edit_only_reviews_folder_immediately_without_lookups(
-        self, mock_config, mock_args, mock_prompts
+        self, mock_args, mock_prompts
     ):
         """Should skip ACRCloud/Discogs and open the edit review for the folder immediately."""
         mock_args.edit_only = True
         mock_args.skip_acr = True
         mock_args.skip_discogs = True
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.folder_manager = Mock()
         processor.folder_manager.onedrive_sync = None
         processor.folder_manager.is_folder_properly_named = Mock(return_value=True)
@@ -1055,15 +1043,13 @@ class TestEditOnly:
         processor.prompts.review_skipped_files.assert_called_once_with([af])
         assert processor.stats.skipped_files == []
 
-    def test_edit_only_single_file_seeds_skipped_files(
-        self, mock_config, mock_args, mock_prompts
-    ):
+    def test_edit_only_single_file_seeds_skipped_files(self, mock_args, mock_prompts):
         """Should skip tag processing and seed the file for editing."""
         mock_args.edit_only = True
         mock_args.skip_acr = True
         mock_args.skip_discogs = True
 
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.id3_handler = Mock()
         processor.id3_handler.read_tags = Mock(
             return_value=TrackMetadata(
@@ -1092,10 +1078,10 @@ class TestFilesOnlyNeedingRename:
     """Tests for files that have complete tags but need renaming."""
 
     def test_files_with_complete_tags_needing_rename_are_renamed(
-        self, mock_config, mock_args, mock_prompts
+        self, mock_args, mock_prompts
     ):
         """Should rename files that have complete tags but wrong filenames."""
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+        processor = make_processor(mock_args, mock_prompts)
         processor.folder_manager = Mock()
         processor.folder_manager.should_rename_file = Mock(return_value=True)
         processor.folder_manager.generate_filename = Mock(
@@ -1132,26 +1118,24 @@ class TestFilesOnlyNeedingRename:
 class TestMaybeFlushPendingSync:
     """Tests for _maybe_flush_pending_sync."""
 
-    def test_no_op_when_no_onedrive_sync(self, mock_config, mock_args, mock_prompts):
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+    def test_no_op_when_no_onedrive_sync(self, mock_args, mock_prompts):
+        processor = make_processor(mock_args, mock_prompts)
         processor.folder_manager.onedrive_sync = None
         processor.folder_manager.pending_sync = [Path("/music/album")]
 
         processor._maybe_flush_pending_sync()  # should not raise
         mock_prompts.confirm_sync_pending.assert_not_called()
 
-    def test_no_op_when_nothing_pending(self, mock_config, mock_args, mock_prompts):
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+    def test_no_op_when_nothing_pending(self, mock_args, mock_prompts):
+        processor = make_processor(mock_args, mock_prompts)
         processor.folder_manager.onedrive_sync = Mock()
         processor.folder_manager.pending_sync = []
 
         processor._maybe_flush_pending_sync()
         mock_prompts.confirm_sync_pending.assert_not_called()
 
-    def test_declining_leaves_pending_list_intact(
-        self, mock_config, mock_args, mock_prompts
-    ):
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+    def test_declining_leaves_pending_list_intact(self, mock_args, mock_prompts):
+        processor = make_processor(mock_args, mock_prompts)
         sync = Mock()
         processor.folder_manager.onedrive_sync = sync
         processor.folder_manager.pending_sync = [Path("/music/album")]
@@ -1162,10 +1146,8 @@ class TestMaybeFlushPendingSync:
         sync.sync_folder.assert_not_called()
         assert processor.folder_manager.pending_sync == [Path("/music/album")]
 
-    def test_confirming_syncs_and_clears_pending(
-        self, mock_config, mock_args, mock_prompts
-    ):
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+    def test_confirming_syncs_and_clears_pending(self, mock_args, mock_prompts):
+        processor = make_processor(mock_args, mock_prompts)
         sync = Mock()
         sync.sync_folder = Mock(return_value=RcloneResult(True, "synced"))
         processor.folder_manager.onedrive_sync = sync
@@ -1180,8 +1162,8 @@ class TestMaybeFlushPendingSync:
         assert sync.sync_folder.call_count == 2
         assert processor.folder_manager.pending_sync == []
 
-    def test_records_error_on_sync_failure(self, mock_config, mock_args, mock_prompts):
-        processor = ID3Processor(mock_config, mock_args, mock_prompts)
+    def test_records_error_on_sync_failure(self, mock_args, mock_prompts):
+        processor = make_processor(mock_args, mock_prompts)
         sync = Mock()
         sync.sync_folder = Mock(return_value=RcloneResult(False, "boom"))
         processor.folder_manager.onedrive_sync = sync

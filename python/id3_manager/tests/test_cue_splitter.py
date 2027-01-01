@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import cue_splitter
 from cue_sheet import find_images
 from interactive import InteractivePrompts
-from main import ID3Processor
 from processor.split import offer_split
+from tests.helpers import make_processor
 
 SR = 44100
 CUE = """PERFORMER "Band"
@@ -102,7 +102,7 @@ def args():
 def proc(args):
     prompts = Mock()
     prompts.confirm_cue_split = Mock(return_value=True)
-    return ID3Processor({}, args, prompts)
+    return make_processor(args, prompts)
 
 
 def _names(folder):

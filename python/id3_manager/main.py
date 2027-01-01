@@ -11,17 +11,24 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Optional
 
+from acrcloud_client import ACRCloudClient
+from audio_handler import LibrosaHandler
 from config import (
+    AppArgs,
+    AppConfig,
     load_config,
     validate_config,
     get_discogs_token_instructions,
     get_acrcloud_instructions,
 )
-from id3_handler import ID3Handler  # noqa: F401 — tests patch main.ID3Handler
+from discogs_client import DiscogsClient
+from folder_manager import FolderManager
+from id3_handler import ID3Handler
 from interactive import InteractivePrompts
 from interactive.line_input import enable_line_editing
-from onedrive_sync import OneDriveSync
+from onedrive_sync import DEFAULT_RCLONE_PATH, DEFAULT_REMOTE, OneDriveSync
 from processor import ID3Processor
 
 logger = logging.getLogger(__name__)
@@ -146,15 +153,15 @@ Examples:
 
     parser.add_argument(
         "--onedrive-remote",
-        default="onedrive:",
-        help="rclone remote for OneDrive (default: onedrive:)",
+        default=DEFAULT_REMOTE,
+        help=f"rclone remote for OneDrive (default: {DEFAULT_REMOTE})",
     )
 
     parser.add_argument(
         "--rclone-path",
         default=None,
         help="Path to the rclone binary (default: auto-detect via PATH, "
-        "falling back to /opt/homebrew/bin/rclone)",
+        f"falling back to {DEFAULT_RCLONE_PATH})",
     )
 
     parser.add_argument(
@@ -179,6 +186,25 @@ Examples:
     )
 
     return parser
+
+
+def build_acr_client(config: AppConfig, args: AppArgs) -> Optional[ACRCloudClient]:
+    """Return the ACRCloud client, or None if the lookup is off or not configured."""
+    if args.skip_acr or not config.get("acrcloud_host"):
+        return None
+    return ACRCloudClient(
+        config["acrcloud_host"],
+        config["acrcloud_access_key"],
+        config["acrcloud_access_secret"],
+        LibrosaHandler(),
+    )
+
+
+def build_discogs_client(config: AppConfig, args: AppArgs) -> Optional[DiscogsClient]:
+    """Return the Discogs client, or None if the lookup is off or not configured."""
+    if args.skip_discogs or not config.get("discogs_user_token"):
+        return None
+    return DiscogsClient(config["discogs_user_token"])
 
 
 def main():
@@ -272,7 +298,14 @@ def main():
         if args.mirror_onedrive
         else None
     )
-    processor = ID3Processor(config, args, prompts, onedrive_sync=onedrive_sync)
+    processor = ID3Processor(
+        args,
+        prompts,
+        id3_handler=ID3Handler(),
+        folder_manager=FolderManager(onedrive_sync=onedrive_sync),
+        acr_client=build_acr_client(config, args),
+        discogs_client=build_discogs_client(config, args),
+    )
 
     try:
         processor.process(args.path)

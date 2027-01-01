@@ -4,9 +4,8 @@ import logging
 import sys
 import unicodedata
 from pathlib import Path
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
-from audio_handler import LibrosaHandler
 from models import (
     AudioFile,
     TrackMetadata,
@@ -17,17 +16,19 @@ from models import (
 )
 from id3_handler import ID3Handler
 from folder_manager import FolderManager
-from config import AppArgs, AppConfig
+from config import AppArgs
 from interactive import InteractivePrompts
-from onedrive_sync.protocols import RemoteSync
-from acrcloud_client import ACRCloudClient
-from discogs_client import DiscogsClient
+from utils import UNICODE_FORM
 
 from . import dispatch as _dispatch
 from . import matching as _matching
 from . import finalize as _finalize
 from . import split as _split
 from . import sync as _sync
+
+if TYPE_CHECKING:
+    from acrcloud_client import ACRCloudClient
+    from discogs_client import DiscogsClient
 
 logger = logging.getLogger(__name__)
 
@@ -37,32 +38,24 @@ class ID3Processor:
 
     def __init__(
         self,
-        config: AppConfig,
         args: AppArgs,
         prompts: InteractivePrompts,
-        onedrive_sync: Optional[RemoteSync] = None,
+        *,
+        id3_handler: ID3Handler,
+        folder_manager: FolderManager,
+        acr_client: Optional["ACRCloudClient"],
+        discogs_client: Optional["DiscogsClient"],
     ):
-        self.config = config
+        """A client that is None means that lookup is off."""
         self.args = args
         self.prompts = prompts
         self.stats = ProcessingStats()
         self.vinyl_split_answers: dict = {}
 
-        self.id3_handler = ID3Handler()
-        self.folder_manager = FolderManager(onedrive_sync=onedrive_sync)
-
-        self.acr_client = None
-        if not args.skip_acr and config.get("acrcloud_host"):
-            self.acr_client = ACRCloudClient(
-                config["acrcloud_host"],
-                config["acrcloud_access_key"],
-                config["acrcloud_access_secret"],
-                LibrosaHandler(),
-            )
-
-        self.discogs_client = None
-        if not args.skip_discogs and config.get("discogs_user_token"):
-            self.discogs_client = DiscogsClient(config["discogs_user_token"])
+        self.id3_handler = id3_handler
+        self.folder_manager = folder_manager
+        self.acr_client = acr_client
+        self.discogs_client = discogs_client
 
     def process(self, path: str) -> None:
         path_obj = Path(path)
@@ -89,7 +82,7 @@ class ID3Processor:
             return folders
 
         def _norm(p):
-            return unicodedata.normalize("NFC", str(p))
+            return unicodedata.normalize(UNICODE_FORM, str(p))
 
         start_at_resolved = start_at.resolve()
 

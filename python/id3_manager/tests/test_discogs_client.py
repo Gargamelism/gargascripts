@@ -2,13 +2,21 @@
 
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from discogs_client import DiscogsClient
-from discogs_client.parsing import is_roman_numeral_position, parse_position, is_vinyl_position, parse_release, parse_roman_numeral_position
+from discogs_client.parsing import (
+    is_roman_numeral_position,
+    is_vinyl_position,
+    parse_position,
+    parse_release,
+    parse_roman_numeral_position,
+    side_to_disc,
+)
 from models import DiscogsRelease, DiscogsTrack
 
 
@@ -39,6 +47,25 @@ def release_with_tracks():
         ],
         total_discs=1,
     )
+
+
+def test_injected_session_gets_headers_and_is_used():
+    session = MagicMock(headers={})
+    response = session.get.return_value
+    response.headers = {}
+    response.json.return_value = {"results": [{"id": 1}]}
+    client = DiscogsClient("tok", session=session)
+    assert client.session is session
+    assert session.headers == {
+        "Authorization": "Discogs token=tok",
+        "User-Agent": DiscogsClient.USER_AGENT,
+    }
+    assert client.search("Artist") == [{"id": 1}]
+    session.get.assert_called_once()
+
+
+def test_side_to_disc():
+    assert [side_to_disc(side) for side in "ABCD"] == [1, 1, 2, 2]
 
 
 class TestParsePosition:

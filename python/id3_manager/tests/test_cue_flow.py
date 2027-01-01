@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from acrcloud_client import ACRCloudClient
 from cue_sheet import parse_cue
 from interactive import InteractivePrompts
-from main import ID3Processor
 from models import ACRCloudResult, ConfirmAction, TrackMetadata
+from tests.helpers import make_processor
 
 CUE = """PERFORMER "Band"
 TITLE "Cue Album"
@@ -62,7 +62,7 @@ def prompts():
 
 @pytest.fixture
 def proc(args, prompts):
-    return ID3Processor({}, args, prompts)
+    return make_processor(args, prompts)
 
 
 @pytest.fixture
@@ -98,6 +98,10 @@ def _propose(files, **overrides):
 
 def _printed(prompts):
     return "\n".join(str(c.args[0]) for c in prompts.print.call_args_list)
+
+
+def _names(folder):
+    return sorted(p.name for p in folder.iterdir())
 
 
 class TestDiscovery:
@@ -241,6 +245,62 @@ class TestApply:
         assert parse_cue(album / "Album.cue").file_name == "Band - Flac Album.flac"
         assert len(proc.stats.errors) == 1
 
+    def test_tracks_without_a_proposal_are_not_written(self, proc, album):
+        files = proc._discover_audio_files(str(album))
+        _propose(files[2:])
+        proc._apply_tag_changes(files)
+        assert proc.stats.tags_updated == 1
+        sheet = parse_cue(album / "Band - Flac Album.cue")
+        assert [t.title for t in sheet.tracks] == ["One", "Two", "New 3"]
+
+    def test_no_file_rename_keeps_both_names(self, proc, album, args, prompts):
+        args.no_file_rename = True
+        proc._apply_tag_changes(_propose(proc._discover_audio_files(str(album))))
+        prompts.confirm_file_renames.assert_not_called()
+        assert _names(album) == ["Album.cue", "CDImage.flac"]
+        assert parse_cue(album / "Album.cue").date == "1999"
+        assert FLAC(album / "CDImage.flac")["date"] == ["1999"]
+
+    def test_failed_cue_restore_is_reported_with_the_write_error(self, proc, album):
+        files = _propose(proc._discover_audio_files(str(album)))
+        with (
+            patch.object(proc.id3_handler, "write_tags", return_value=False),
+            patch(
+                "processor.cue._write_atomic", side_effect=[None, OSError("disk full")]
+            ),
+        ):
+            proc._apply_tag_changes(files)
+        (error,) = proc.stats.errors
+        assert "Failed to write tags" in error and "CDImage.flac" in error
+        assert "Album.cue also failed: disk full" in error
+
+    def test_no_album_artist_writes_tags_without_rename(self, proc, album, prompts):
+        cue = album / "Album.cue"
+        cue.write_text(CUE.replace('PERFORMER "Band"\n', ""))
+        files = proc._discover_audio_files(str(album))
+        proc._apply_tag_changes(_propose(files, album_artist=None))
+        assert proc.stats.errors == []
+        assert proc.stats.tags_updated == 3
+        assert parse_cue(cue).date == "1999"
+        prompts.confirm_file_renames.assert_not_called()
+
+    def test_blocked_flac_rename_leaves_the_pair_alone(self, proc, album):
+        (album / "Band - Flac Album.flac").mkdir()
+        proc._apply_tag_changes(_propose(proc._discover_audio_files(str(album))))
+        assert len(proc.stats.errors) == 1
+        assert _names(album) == ["Album.cue", "Band - Flac Album.flac", "CDImage.flac"]
+        assert parse_cue(album / "Album.cue").file_name == "CDImage.wav"
+
+    def test_failed_file_line_rewrite_is_one_error(self, proc, album):
+        files = _propose(proc._discover_audio_files(str(album)))
+        with patch(
+            "processor.cue._write_atomic", side_effect=[None, OSError("disk full")]
+        ):
+            proc._apply_tag_changes(files)
+        assert _names(album) == ["Band - Flac Album.cue", "Band - Flac Album.flac"]
+        (error,) = proc.stats.errors
+        assert error.startswith("Failed to write cue")
+
 
 def test_file_renames_ignore_virtual_tracks(proc, album, prompts):
     proc._handle_file_renames(_propose(proc._discover_audio_files(str(album))))
@@ -259,7 +319,7 @@ def test_folder_rename_skips_multi_disc_reorganize(proc, album, prompts):
 def test_full_flow_with_auto_yes(args, album):
     """--yes: no split, untitled track proposed, everything applied and renamed."""
     prompts = InteractivePrompts(no_color=True, auto_yes=True, quiet=True)
-    proc = ID3Processor({}, args, prompts)
+    proc = make_processor(args, prompts)
     proc.acr_client = Mock()
     proc.acr_client.recognize_with_retry.return_value = ACRCloudResult("Three", ["B"])
     proc._process_folder(str(album))

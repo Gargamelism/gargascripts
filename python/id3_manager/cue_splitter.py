@@ -12,7 +12,7 @@ from mutagen.flac import FLAC
 from cue_sheet import FRAMES_PER_SECOND, CueSheet, CueTrack, track_metadata
 from folder_manager.naming import generate_filename, sanitize_name
 from id3_handler.tag_handlers.flac import FlacTagHandler
-from models import TrackMetadata
+from models import AudioFormat, TrackMetadata
 
 ORIGINALS_DIR = ".cue_image"
 # Not copied to the split tracks: they describe the image or a single recording
@@ -32,9 +32,10 @@ _ALBUM_FIELDS = ("album", "album_artist", "disc_number", "total_discs", "year", 
 
 
 def _output_name(track: CueTrack, metadata: TrackMetadata) -> str:
+    extension = AudioFormat.FLAC.extension
     return (
-        generate_filename(metadata, ".flac")
-        or f"{track.number:02d} - {sanitize_name(track.title or 'Track')}.flac"
+        generate_filename(metadata, extension)
+        or f"{track.number:02d} - {sanitize_name(track.title or 'Track')}{extension}"
     )
 
 

@@ -234,39 +234,36 @@ def search_and_match_discogs(proc, af: AudioFile, acr_result):
     display_releases = [r for r, _ in matchable_releases]
     selected = proc.prompts.show_discogs_candidates(display_releases)
 
-    if selected == DiscogsCandidateAction.SKIP:
-        proc.stats.skipped_files.append(af)
-        return None
-
-    if selected == DiscogsCandidateAction.MANUAL:
-        manual_tags = proc.prompts.get_manual_metadata(af.current_tags)
-        if manual_tags:
-            af.proposed_tags = manual_tags
-        else:
+    match selected:
+        case DiscogsCandidateAction.SKIP:
             proc.stats.skipped_files.append(af)
-        return None
-
-    if selected == DiscogsCandidateAction.MANUAL_URL:
-        parsed = proc.prompts.get_discogs_url_or_id()
-        if parsed:
+            return None
+        case DiscogsCandidateAction.MANUAL:
+            manual_tags = proc.prompts.get_manual_metadata(af.current_tags)
+            if manual_tags:
+                af.proposed_tags = manual_tags
+            else:
+                proc.stats.skipped_files.append(af)
+            return None
+        case DiscogsCandidateAction.MANUAL_URL:
+            parsed = proc.prompts.get_discogs_url_or_id()
+            if not parsed:
+                proc.stats.skipped_files.append(af)
+                return None
             is_master, entity_id = parsed
             release = proc.discogs_client.get_entity(entity_id, is_master)
             proc.stats.discogs_lookups += 1
-            if release:
-                proc.prompts.print(f"  Fetched: {release.title} ({release.year})")
-                proc.prompts.print(f"  {release.discogs_url}")
-                track = proc.discogs_client.match_track_to_release(
-                    release, acr_result.title
-                )
-            else:
+            if not release:
                 proc.prompts.print("  Could not fetch release.")
                 proc.stats.skipped_files.append(af)
                 return None
-        else:
-            proc.stats.skipped_files.append(af)
-            return None
-    else:
-        release, track = matchable_releases[selected]
+            proc.prompts.print(f"  Fetched: {release.title} ({release.year})")
+            proc.prompts.print(f"  {release.discogs_url}")
+            track = proc.discogs_client.match_track_to_release(
+                release, acr_result.title
+            )
+        case _:
+            release, track = matchable_releases[selected]
 
     af.discogs_release = release
     af.discogs_track = track
