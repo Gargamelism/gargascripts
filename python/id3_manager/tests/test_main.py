@@ -9,7 +9,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from acrcloud_client import ACRCloudClient
 from discogs_client import DiscogsClient
 from main import build_acr_client, build_discogs_client, build_parser
 from models import (
@@ -219,7 +218,16 @@ class TestBuildClients:
     """Tests for build_acr_client and build_discogs_client."""
 
     def test_creates_acr_client_when_configured(self, mock_config, mock_args):
-        assert isinstance(build_acr_client(mock_config, mock_args), ACRCloudClient)
+        with (
+            patch("main.ACRCloudClient") as client_cls,
+            patch("main.LibrosaHandler") as handler_cls,
+        ):
+            client = build_acr_client(mock_config, mock_args)
+
+        client_cls.assert_called_once_with(
+            "test.host", "test_key", "test_secret", handler_cls.return_value
+        )
+        assert client is client_cls.return_value
 
     def test_no_acr_client_when_skip_acr(self, mock_config, mock_args):
         mock_args.skip_acr = True
@@ -340,7 +348,8 @@ class TestProcessSingleFileObj:
 
     def test_skips_complete_files_without_force(self, mock_args, mock_prompts):
         """Should skip files with complete tags when not forcing."""
-        processor = make_processor(mock_args, mock_prompts)
+        acr_client = Mock()
+        processor = make_processor(mock_args, mock_prompts, acr_client=acr_client)
 
         af = AudioFile(
             file_path="/test/song.mp3",
@@ -358,6 +367,7 @@ class TestProcessSingleFileObj:
         # Should return None (no release selected) and not modify file
         assert result is None
         assert af.proposed_tags is None
+        acr_client.recognize_with_retry.assert_not_called()
 
     def test_processes_complete_files_with_force(self, mock_args, mock_prompts):
         """Should process files with complete tags when forcing."""
